@@ -1,0 +1,59 @@
+name: Release
+
+# Un tag v<mod_version> construit le mod, lance les tests et publie la Release avec ses jars.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Vérifier que le tag correspond à la version du mod
+        run: |
+          version="$(sed -n 's/^mod_version=//p' gradle.properties | tr -d '\r')"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Le tag $GITHUB_REF_NAME ne correspond pas à mod_version=$version (attendu : v$version)"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Construire et tester
+        run: ./gradlew build --no-daemon --console=plain
+      - name: Vérifier les jars attendus
+        run: |
+          test -f "build/libs/erinium_mcef-$VERSION.jar"
+          test -f "build/libs/erinium_mcef-$VERSION-sources.jar"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jars
+          path: build/libs/erinium_mcef-*.jar
+          if-no-files-found: error
+
+  # Seul ce travail peut écrire dans le dépôt, et il ne construit rien.
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: jars
+      - name: Créer la Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" ./*.jar --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Erinium MCEF ${GITHUB_REF_NAME#v}" \
+            --notes "Fork non officiel de MCEF (CinemaMod Group) pour Minecraft Forge 1.20.1. Sources : ce tag. Voir README.md et THIRD_PARTY.md."
