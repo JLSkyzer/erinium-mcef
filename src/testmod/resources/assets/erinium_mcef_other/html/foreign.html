@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>foreign page</title></head>
+<body style="background:#552222;color:#fff">
+<script>
+  // Chargée dans le navigateur du mod d'essai : le pont doit la refuser.
+  window.erinium = { recevoir: function () { console.log('foreign-received'); } };
+  window.cefQuery({
+    request: JSON.stringify({ intruder: true }),
+    onSuccess: function () { console.log('foreign-accepted'); },
+    onFailure: function (code) { console.log('foreign-refused:' + code); }
+  });
+</script>
+</body>
+</html>

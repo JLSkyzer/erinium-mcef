@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>erinium_mcef test</title>
+<style>
+  body { margin: 0; background: #13252e; color: #f1f5f6; font: 24px "Segoe UI", sans-serif; }
+  /* Positions fixes : l'essai clique à ces coordonnées. */
+  #field { position: absolute; left: 40px; top: 40px; width: 600px; height: 50px; box-sizing: border-box; font-size: 24px; }
+  #send { position: absolute; left: 40px; top: 120px; width: 200px; height: 50px; font-size: 20px; }
+  #hello { position: absolute; left: 40px; top: 200px; }
+  /* Une image change à chaque rafraîchissement : Chromium repeint en continu pour la mesure de cadence. */
+  #square { position: absolute; left: 40px; top: 260px; width: 48px; height: 48px; background: #e8a33d; }
+</style>
+</head>
+<body>
+<input id="field" autocomplete="off" spellcheck="false">
+<button id="send" type="button">OK</button>
+<div id="hello"></div>
+<div id="square"></div>
+<script>
+  function say(object) {
+    window.cefQuery({ request: JSON.stringify(object), onFailure: function () {} });
+  }
+  window.erinium = {
+    recevoir: function (message) {
+      if (message.goto) {
+        location.href = message.goto;
+        return;
+      }
+      if (message.texts) {
+        document.getElementById('hello').textContent = message.texts['testmod.hello'].replace('%s', message.ping);
+      }
+      say({ echo: message });
+    }
+  };
+  var field = document.getElementById('field');
+  // Entrée n'envoie aucun caractère depuis le jeu : la page la reconnaît à la touche.
+  field.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' || e.keyCode === 257 || e.keyCode === 13) {
+      say({ enter: field.value });
+    }
+  });
+  document.getElementById('send').addEventListener('click', function () {
+    say({ typed: field.value });
+  });
+  var square = document.getElementById('square');
+  requestAnimationFrame(function frame(t) {
+    square.style.transform = 'translateX(' + ((t / 2) % 500) + 'px)';
+    requestAnimationFrame(frame);
+  });
+  say({ ready: true });
+</script>
+</body>
+</html>

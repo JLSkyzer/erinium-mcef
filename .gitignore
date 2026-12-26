@@ -1,0 +1,19 @@
+# build
+build/
+.gradle/
+
+# lancements de Minecraft
+run*/
+logs/
+
+# IDE
+bin/
+out/
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.classpath
+.project
+.settings/

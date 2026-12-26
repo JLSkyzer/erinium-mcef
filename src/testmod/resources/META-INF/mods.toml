@@ -1,0 +1,16 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="LGPL-2.1-or-later"
+
+[[mods]]
+modId="erinium_mcef_testmod"
+version="1.0.0"
+displayName="Erinium MCEF test mod"
+displayTest="IGNORE_ALL_VERSION"
+
+[[dependencies.erinium_mcef_testmod]]
+    modId="erinium_mcef"
+    mandatory=true
+    versionRange="[1.0,2)"
+    ordering="AFTER"
+    side="BOTH"

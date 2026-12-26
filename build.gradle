@@ -1,0 +1,197 @@
+plugins {
+    id 'maven-publish'
+    id 'net.minecraftforge.gradle' version '[6.0,6.2)'
+    id 'org.spongepowered.mixin' version '0.7-SNAPSHOT'
+}
+
+version = mod_version
+group = mod_group_id
+
+base {
+    archivesName = mod_id
+}
+
+// Minecraft 1.20.1 tourne sous Java 17.
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+// Classes Java de java-cef (org.cef.*), copiees de notre fork par tools/Synchroniser-JavaCef.ps1.
+// Leur nom de paquet est lie aux symboles JNI du natif : elles ne se renomment pas, d'ou un source set a part.
+sourceSets {
+    jcef
+    // Mod d'essai : un second mod qui se sert de la bibliotheque. Lancements testClient et testServer seulement,
+    // jamais dans le jar.
+    testmod
+    main {
+        compileClasspath += jcef.output
+        runtimeClasspath += jcef.output
+    }
+}
+
+configurations {
+    testmodImplementation.extendsFrom implementation
+}
+
+// La refmap est produite par MixinGradle ; reobfJar la remappe pour le jar livre.
+mixin {
+    add sourceSets.main, "${mod_id}.refmap.json"
+    config "${mod_id}.mixins.json"
+}
+
+minecraft {
+    mappings channel: mapping_channel, version: mapping_version
+
+    copyIdeResources = true
+
+    runs {
+        configureEach {
+            workingDirectory project.file('run')
+
+            property 'forge.logging.markers', 'REGISTRIES'
+            property 'forge.logging.console.level', 'debug'
+
+            property 'mixin.env.remapRefMap', 'true'
+            property 'mixin.env.refMapRemappingFile', "${projectDir}/build/createSrgToMcp/output.srg"
+
+            // `-PjvmXmx=3G` : plafond du tas du jeu lance.
+            if (project.hasProperty('jvmXmx')) {
+                jvmArg "-Xmx${project.jvmXmx}"
+            }
+
+            mods {
+                "${mod_id}" {
+                    source sourceSets.main
+                    source sourceSets.jcef
+                }
+            }
+        }
+
+        client {
+        }
+
+        server {
+            workingDirectory project.file('run-server')
+            args '--nogui'
+        }
+
+        // Essai de la bibliotheque par un second mod : le client ouvre ses pages, ecrit run-testclient/result.json
+        // puis s'arrete ; sa fenetre ne prend ni le focus, ni la souris, ni le clavier.
+        testClient {
+            parent minecraft.runs.client
+            workingDirectory project.file('run-testclient')
+            property 'erinium_mcef.test', 'true'
+            args '--mixin.config', "${mod_id}_testmod.mixins.json"
+            mods {
+                "${mod_id}_testmod" {
+                    source sourceSets.testmod
+                }
+            }
+        }
+
+        // Le meme sur un serveur dedie : il demarre, ecrit run-testserver/result.json puis s'arrete.
+        testServer {
+            parent minecraft.runs.server
+            workingDirectory project.file('run-testserver')
+            property 'erinium_mcef.test', 'true'
+            mods {
+                "${mod_id}_testmod" {
+                    source sourceSets.testmod
+                }
+            }
+        }
+    }
+}
+
+dependencies {
+    minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+
+    // Processeur d'annotations des mixins : ecrit la refmap du mod.
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+
+    testmodImplementation sourceSets.main.output
+    testmodImplementation sourceSets.jcef.output
+
+    testImplementation sourceSets.jcef.output
+    testImplementation "org.junit.jupiter:junit-jupiter:${junit_version}"
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('test', Test).configure {
+    useJUnitPlatform()
+}
+
+// Les proprietes sont injectees dans mods.toml et pack.mcmeta.
+// Attention : ne jamais ecrire `${` dans un commentaire de mods.toml, il serait interprete.
+tasks.named('processResources', ProcessResources).configure {
+    var replaceProperties = [
+            minecraft_version_range: minecraft_version_range, forge_version_range: forge_version_range,
+            loader_version_range: loader_version_range,
+            mod_id: mod_id, mod_name: mod_name, mod_license: mod_license, mod_version: mod_version,
+            mod_authors: mod_authors, mod_description: mod_description,
+    ]
+    inputs.properties replaceProperties
+
+    filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) {
+        expand replaceProperties
+    }
+
+    // Le commit du fork de java-cef : MCEF le lit pour savoir quels natifs telecharger.
+    from('src/jcef/java-cef-commit.txt') { into "assets/${mod_id}" }
+}
+
+tasks.named('jar', Jar).configure {
+    manifest {
+        attributes([
+                'Specification-Title'   : mod_id,
+                'Specification-Vendor'  : mod_authors,
+                'Specification-Version' : '1',
+                'Implementation-Title'  : mod_id,
+                'Implementation-Version': mod_version,
+                'Implementation-Vendor' : mod_authors,
+                // Forge lit la configuration des mixins dans le manifeste du jar livre.
+                'MixinConfigs'          : "${mod_id}.mixins.json",
+                'java-cef-commit'       : file('src/jcef/java-cef-commit.txt').text.trim()
+        ])
+    }
+
+    // Les classes org.cef.* vont dans le jar du mod.
+    from sourceSets.jcef.output
+
+    // Licences et provenance (LGPL-2.1 pour MCEF, BSD pour java-cef).
+    from('THIRD_PARTY.md') { into "META-INF/licenses/${mod_id}" }
+    from('LICENSES') { into "META-INF/licenses/${mod_id}" }
+
+    finalizedBy 'reobfJar'
+}
+
+// Les sources accompagnent le jar dans les Releases (LGPL) et servent a l'IDE des mods qui en dependent.
+def sourcesJar = tasks.register('sourcesJar', Jar) {
+    archiveClassifier = 'sources'
+    from sourceSets.main.allSource
+    from sourceSets.jcef.allSource
+    from(['LICENSE', 'THIRD_PARTY.md']) { into "META-INF/licenses/${mod_id}" }
+    from('LICENSES') { into "META-INF/licenses/${mod_id}" }
+}
+
+tasks.named('assemble') {
+    dependsOn sourcesJar
+}
+
+// `gradlew publishToMavenLocal` : fr.eriniumgroup:erinium_mcef:<version> dans le depot Maven local.
+publishing {
+    publications {
+        register('mavenJava', MavenPublication) {
+            artifactId = mod_id
+            artifact jar
+            artifact sourcesJar
+        }
+    }
+}
+
+// Le jar publie doit etre le jar reobfusque.
+tasks.withType(AbstractPublishToMaven).configureEach {
+    dependsOn 'reobfJar'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}

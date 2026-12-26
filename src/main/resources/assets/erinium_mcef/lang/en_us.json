@@ -1,0 +1,9 @@
+{
+  "erinium_mcef.screen.unavailable": "Pages are not ready yet (Chromium is being set up)",
+  "erinium_mcef.screen.close": "Press Escape to close",
+  "erinium_mcef.screen.wait": "Pages are being prepared, please wait.",
+  "erinium_mcef.download.title": "Downloading the browser libraries…",
+  "erinium_mcef.download.checksum": "Downloading the checksum",
+  "erinium_mcef.download.chromium": "Downloading Chromium",
+  "erinium_mcef.download.extract": "Extracting"
+}

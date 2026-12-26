@@ -1,0 +1,16 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "fr.eriniumgroup.mcef.mixin",
+  "refmap": "erinium_mcef.refmap.json",
+  "compatibilityLevel": "JAVA_16",
+  "client": [
+    "client.CefDownloadMixin",
+    "client.CefInitMixin",
+    "client.CefRenderUpdateMixin",
+    "client.CefWindowsShutdownMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
