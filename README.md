@@ -23,7 +23,7 @@ Il faut un JDK 17.
 
 ```powershell
 .\gradlew build                  # compile, tests, jar dans build\libs
-.\gradlew publishToMavenLocal    # fr.eriniumgroup:erinium_mcef:1.1.0 dans le dépôt Maven local
+.\gradlew publishToMavenLocal    # fr.eriniumgroup:erinium_mcef:1.1.1 dans le dépôt Maven local
 .\gradlew runTestClient          # essai en jeu par un second mod, verdict dans run-testclient\result.json
 .\gradlew runTestServer          # essai sur serveur dédié (accepter d'abord l'EULA dans run-testserver\eula.txt)
 ```
@@ -59,7 +59,7 @@ repositories {
 }
 
 dependencies {
-    implementation fg.deobf('fr.eriniumgroup:erinium_mcef:1.1.0')
+    implementation fg.deobf('fr.eriniumgroup:erinium_mcef:1.1.1')
 }
 ```
 
@@ -96,7 +96,7 @@ minecraft {
 [[dependencies.monmod]]
     modId="erinium_mcef"
     mandatory=true
-    versionRange="[1.1,2)"
+    versionRange="[1.1.1,2)"
     ordering="AFTER"
     side="CLIENT"
 ```
@@ -209,7 +209,7 @@ En jeu, `/mapage` ouvre la page ; Échap la ferme.
 |---|---|---|
 | `gui-frame-rate` | `60` | 30, 60 ou 120. 30 et 60 s'appliquent à chaud (`MCEF.setGuiFrameRate`) ; passer à 120 ou en revenir demande un redémarrage. Le 120 compose par le processeur et coûte nettement plus cher |
 | `skip-download` | `false` | `true` : aucun accès réseau. Les natifs doivent déjà être là, sinon le jeu plante au démarrage |
-| `download-mirror` | Releases du fork | Base des adresses `natifs-<commit>/<plateforme>.tar.gz` |
+| `download-mirror` | Releases du fork | Base des adresses `natifs-<commit>/<plateforme>.tar.gz`. L'adresse de MCEF officiel (`mcef-download.cinemamod.com`), restée dans les réglages d'un pack, est ignorée |
 | `use-cache` | `true` | Cache de Chromium dans `mods/mcef-cache` |
 | `user-agent` | `null` | Agent utilisateur imposé |
 
