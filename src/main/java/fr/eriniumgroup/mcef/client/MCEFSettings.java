@@ -41,6 +41,7 @@ public class MCEFSettings {
                 .resolve("mcef")
                 .resolve("mcef.properties");
     }
+    private static final String OFFICIAL_MIRROR_HOST = "mcef-download.cinemamod.com";
     private static int deleteRetries = 0;
 
     private boolean skipDownload;
@@ -144,7 +145,8 @@ public class MCEFSettings {
         String valeur = properties.getProperty("skip-download");
         if (valeur != null) skipDownload = Boolean.parseBoolean(valeur);
         valeur = properties.getProperty("download-mirror");
-        if (valeur != null && !valeur.isBlank() && !valeur.equals("null")) downloadMirror = valeur;
+        // Erinium : l'adresse de MCEF officiel, restee dans le fichier d'un pack qui l'utilisait, n'a pas nos natifs.
+        if (valeur != null && !valeur.isBlank() && !valeur.equals("null") && !valeur.contains(OFFICIAL_MIRROR_HOST)) downloadMirror = valeur;
         valeur = properties.getProperty("user-agent");
         if (valeur != null && !valeur.equals("null")) userAgent = valeur;
         valeur = properties.getProperty("use-cache");

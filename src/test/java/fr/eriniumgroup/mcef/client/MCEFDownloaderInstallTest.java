@@ -125,4 +125,18 @@ class MCEFDownloaderInstallTest {
         assertEquals(GuiFrameRate.FPS_30, s.getGuiFrameRate());
         assertEquals(miroir, s.getDownloadMirror());
     }
+
+    /** Un pack passe de MCEF officiel a ce fork garde son fichier de reglages : son ancien miroir n'a pas nos natifs. */
+    @Test
+    void leMiroirDeMcefOfficielEstIgnore() {
+        MCEFSettings s = new MCEFSettings();
+        String miroir = s.getDownloadMirror();
+        Properties p = new Properties();
+        p.setProperty("download-mirror", "https://mcef-download.cinemamod.com");
+        s.applyProperties(p);
+        assertEquals(miroir, s.getDownloadMirror());
+        p.setProperty("download-mirror", "https://miroir.exemple/natifs");
+        s.applyProperties(p);
+        assertEquals("https://miroir.exemple/natifs", s.getDownloadMirror());
+    }
 }
