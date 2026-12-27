@@ -11,7 +11,8 @@ $cible  = Join-Path $racine 'src\jcef\java'
 $sale = git -C $Fork status --porcelain --untracked-files=no
 if ($LASTEXITCODE -ne 0) { throw "Pas un depot git : $Fork" }
 if ($sale) { throw "Le fork a des modifications non commitees : commit d'abord.`n$sale" }
-$commit = (git -C $Fork rev-parse HEAD).Trim()
+# Le dernier commit qui change autre chose que la documentation : un commit du README n'a pas de natifs publies.
+$commit = (git -C $Fork log -1 --format=%H -- . ':(exclude)*.md').Trim()
 
 if (Test-Path $cible) { Remove-Item $cible -Recurse -Force }
 New-Item -ItemType Directory $cible | Out-Null
