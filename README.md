@@ -23,7 +23,7 @@ Il faut un JDK 17.
 
 ```powershell
 .\gradlew build                  # compile, tests, jar dans build\libs
-.\gradlew publishToMavenLocal    # fr.eriniumgroup:erinium_mcef:1.0.0 dans le dépôt Maven local
+.\gradlew publishToMavenLocal    # fr.eriniumgroup:erinium_mcef:1.1.0 dans le dépôt Maven local
 .\gradlew runTestClient          # essai en jeu par un second mod, verdict dans run-testclient\result.json
 .\gradlew runTestServer          # essai sur serveur dédié (accepter d'abord l'EULA dans run-testserver\eula.txt)
 ```
@@ -59,7 +59,7 @@ repositories {
 }
 
 dependencies {
-    implementation fg.deobf('fr.eriniumgroup:erinium_mcef:1.0.0')
+    implementation fg.deobf('fr.eriniumgroup:erinium_mcef:1.1.0')
 }
 ```
 
@@ -96,7 +96,7 @@ minecraft {
 [[dependencies.monmod]]
     modId="erinium_mcef"
     mandatory=true
-    versionRange="[1.0,2)"
+    versionRange="[1.1,2)"
     ordering="AFTER"
     side="CLIENT"
 ```
@@ -185,7 +185,7 @@ En jeu, `/mapage` ouvre la page ; Échap la ferme.
 | Classe | Rôle |
 |---|---|
 | `client.web.ModPages` | L'espace de noms d'un mod : `url(chemin)`, `owns(adresse)`, `textKeys(préfixe)`, `texts(préfixe)` |
-| `client.web.WebScreen` | Page plein écran : souris, molette, clavier, Échap ; `push(json)`, `browser()` ; à surcharger : `closable()`, `escapeWithoutBrowser()`, `transparent()`, `renderUnder(...)`, `pagesReady()` |
+| `client.web.WebScreen` | Page plein écran : souris, molette, clavier, Échap ; `push(json)`, `browser()` ; à surcharger : `closable()`, `escapeWithoutBrowser()`, `unavailableHint()`, `transparent()`, `renderUnder(...)`, `pagesReady()` |
 | `client.web.WebBridge` | Pour dessiner soi-même une page (superposition, bloc écran) avec le même pont : `open(mod, chemin, transparent, gestionnaire)` et `close(navigateur)` |
 | `client.MCEF` | Accès de plus bas niveau : `isInitialized()`, `scheduleForInit(...)`, `createBrowser(...)`, `get/setGuiFrameRate(...)`, `getClient()` |
 

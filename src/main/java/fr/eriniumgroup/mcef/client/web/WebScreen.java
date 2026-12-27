@@ -59,6 +59,14 @@ public class WebScreen extends Screen {
     protected void escapeWithoutBrowser() {
     }
 
+    /**
+     * La seconde ligne affichée tant que la page n'a pas de navigateur. À surcharger quand le mod veut dire ce que fait
+     * Échap sur cette page (voir {@link #escapeWithoutBrowser}).
+     */
+    protected Component unavailableHint() {
+        return Component.translatable(closable() ? "erinium_mcef.screen.close" : "erinium_mcef.screen.wait");
+    }
+
     /** Vrai pour une page à fond transparent, par-dessus ce que {@link #renderUnder} dessine. */
     protected boolean transparent() {
         return false;
@@ -132,9 +140,7 @@ public class WebScreen extends Screen {
         if (browser == null) {
             graphics.drawCenteredString(font, Component.translatable("erinium_mcef.screen.unavailable"),
                     width / 2, height / 2 - 10, 0xFFFFFF);
-            graphics.drawCenteredString(font, Component.translatable(closable()
-                            ? "erinium_mcef.screen.close" : "erinium_mcef.screen.wait"),
-                    width / 2, height / 2 + 6, 0xAAAAAA);
+            graphics.drawCenteredString(font, unavailableHint(), width / 2, height / 2 + 6, 0xAAAAAA);
             return;
         }
         if (browser.getTotalPaints() == 0) {
