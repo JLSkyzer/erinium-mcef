@@ -29,10 +29,10 @@ public class MCEFDownloadListener {
     @Unique
     public static final MCEFDownloadListener INSTANCE = new MCEFDownloadListener();
 
-    private String task;
-    private float percent;
-    private boolean done;
-    private boolean failed;
+    private volatile String task;
+    private volatile float percent;
+    private volatile boolean done;
+    private volatile boolean failed;
 
     public void setTask(String name) {
         this.task = name;
@@ -44,7 +44,7 @@ public class MCEFDownloadListener {
     }
 
     public void setProgress(float percent) {
-        this.percent = percent;
+        this.percent = Float.isFinite(percent)?Math.max(0,Math.min(1,percent)):0;
     }
 
     public float getProgress() {

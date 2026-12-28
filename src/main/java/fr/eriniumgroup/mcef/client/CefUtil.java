@@ -87,7 +87,6 @@ final class CefUtil {
 
         String[] cefSwitches = new String[]{
                 "--autoplay-policy=no-user-gesture-required",
-                "--disable-web-security",
                 "--enable-widevine-cdm" // https://canary.discord.com/channels/985588552735809696/992495232035868682/1151704612924039218
                 // TODO: should probably make this configurable
                 //       based off this page: https://magpcss.org/ceforum/viewtopic.php?f=6&t=11672
@@ -106,6 +105,13 @@ final class CefUtil {
             cefSwitches = all.toArray(new String[0]);
         }
 
+        // Browser-enforced origins: standard, secure, display-isolated, CORS/fetch enabled, no CSP bypass.
+        CefApp.addAppHandler(new org.cef.handler.CefAppHandlerAdapter(cefSwitches) {
+            @Override public void onRegisterCustomSchemes(org.cef.callback.CefSchemeRegistrar registrar) {
+                if (!registrar.addCustomScheme("mod", true, false, true, true, true, false, true))
+                    MCEF.getLogger().error("Could not register the isolated mod scheme");
+            }
+        });
         if (!CefApp.startup(cefSwitches)) {
             return false;
         }
@@ -136,12 +142,10 @@ final class CefUtil {
         return init = true;
     }
 
-    static void shutdown() {
-        if (isInit()) {
-            init = false;
-            cefClientInstance.dispose();
-            cefAppInstance.dispose();
-        }
+    static void shutdown(){
+        init=false;
+        var client=cefClientInstance;var app=cefAppInstance;cefClientInstance=null;cefAppInstance=null;
+        try{if(client!=null)client.dispose();}finally{if(app!=null)app.dispose();}
     }
 
     static boolean isInit() {

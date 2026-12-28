@@ -77,8 +77,16 @@ minecraft {
         // puis s'arrete ; sa fenetre ne prend ni le focus, ni la souris, ni le clavier.
         testClient {
             parent minecraft.runs.client
-            workingDirectory project.file('run-testclient')
+            workingDirectory project.file(project.hasProperty('mcefMissingRuntime') ? 'run-testclient-missing' : (project.hasProperty('mcefLayoutProbe') ? (project.hasProperty('mcefLayoutNativeR4') ? 'run-testclient-layout-native-r4' : 'run-testclient-layout') : (project.hasProperty('mcefResourceDiagnostic') ? (project.hasProperty('mcefRangeNativeR4') ? 'run-testclient-range-native-r4' : (project.hasProperty('mcefRangeDiagnosticR3') ? 'run-testclient-range-diagnostic-r3' : (project.hasProperty('mcefRangeDiagnosticR2') ? 'run-testclient-range-diagnostic-r2' : 'run-testclient-resource-diagnostic'))) : 'run-testclient')))
             property 'erinium_mcef.test', 'true'
+            if(project.hasProperty('mcefLayoutProbe')) property 'erinium_mcef.testLayout','true'
+            if(project.hasProperty('mcefResourceDiagnostic')) property 'erinium_mcef.testResourceDiagnostic','true'
+            if(project.hasProperty('mcefRangeDiagnosticR3')) property 'erinium_mcef.testRangeR3','true'
+            if(project.hasProperty('mcefRangeNativeR4')) property 'mcef.libraries.path',project.file('build/mcef-libraries').absolutePath
+            if(project.hasProperty('mcefMissingRuntime')){
+                property 'erinium_mcef.testMissingRuntime','true'
+                property 'mcef.libraries.path',project.file('run-testclient-missing/runtime').absolutePath
+            }
             args '--mixin.config', "${mod_id}_testmod.mixins.json"
             mods {
                 "${mod_id}_testmod" {

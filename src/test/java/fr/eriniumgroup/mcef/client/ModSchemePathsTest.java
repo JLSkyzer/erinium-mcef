@@ -8,6 +8,13 @@ import org.junit.jupiter.api.Test;
 
 class ModSchemePathsTest {
 
+    @Test void queryAndFragmentAreNotPartOfAssetPath(){
+        var p=ModSchemePaths.parse("mod://demo_mod/assets/main.js?v=2#part").orElseThrow();
+        assertEquals("assets/main.js",p.path());assertEquals("demo_mod",p.namespace());
+        assertTrue(ModSchemePaths.owns("demo_mod","mod://demo_mod/index.html?version=2"));
+        for(String bad:new String[]{"mod://demo_mod/%2e%2e/x","mod://demo_mod/a//b","mod://demo_mod/a/./b","mod://demo_mod:80/x","mod://user@demo_mod/x","https://demo_mod/x","mod://demo_mod/a%2Fb"})
+            assertFalse(ModSchemePaths.parse(bad).isPresent(),bad);
+    }
     /** Un ClassLoader n'accepte pas de nom de ressource commencant par « / » (il renvoie null). */
     @Test
     void laRessourceSeCherchePasSansBarreInitiale() {

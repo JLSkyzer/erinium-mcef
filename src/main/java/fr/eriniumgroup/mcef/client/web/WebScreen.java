@@ -25,6 +25,10 @@ public class WebScreen extends Screen {
     public interface Listener {
         void onRequest(String request);
 
+        /** Override for typed asynchronous replies or subscriptions; legacy listeners still receive an empty ack. */
+        default void onQuery(WebQuery query){onRequest(query.request());query.success("");}
+        default boolean allowPersistentQueries(){return false;}
+
         default void onClosed() {
         }
     }
@@ -33,6 +37,9 @@ public class WebScreen extends Screen {
     private final String path;
     private final Listener listener;
     private MCEFBrowser browser;
+    private Component failure;private long openedAtNs;
+    private final java.util.Set<Integer> blockedKeys=new java.util.HashSet<>();
+    protected boolean browserShortcutsEnabled(){return false;}
 
     /**
      * @param mod l'espace de noms du mod propriétaire de la page
@@ -77,6 +84,15 @@ public class WebScreen extends Screen {
         renderBackground(graphics);
     }
 
+    /** Optional native fallback screen supplied by the owning mod. Null keeps a built-in error message. */
+    protected Screen fallbackScreen(Component reason){return null;}
+    /** Native layer above Chromium; the existing renderUnder layer remains unchanged. */
+    protected void renderOver(GuiGraphics graphics,float partialTick){}
+    public Component pageFailure(){return failure;}
+    protected void onWebQuery(WebQuery query){listener.onQuery(query);}
+    protected void onMainPageLoading(){}
+    protected void onMainPageLoaded(MCEFBrowser loaded,String url){}
+
     /** Faux tant que les natifs de Chromium ne sont pas installés et démarrés. */
     protected boolean pagesReady() {
         return MCEF.isInitialized();
@@ -88,7 +104,8 @@ public class WebScreen extends Screen {
      */
     public void push(String json) {
         if (browser != null && mod.owns(browser.getURL())) {
-            browser.executeJavaScript("window.erinium&&window.erinium.recevoir(" + json + ")", browser.getURL(), 0);
+            String safe=new com.google.gson.Gson().toJson(com.google.gson.JsonParser.parseString(json));
+            browser.executeJavaScript("window.erinium&&window.erinium.recevoir(" + safe + ")", browser.getURL(), 0);
         }
     }
 
@@ -98,30 +115,62 @@ public class WebScreen extends Screen {
     }
 
     @Override
-    public void tick() {
-        // Les natifs peuvent finir de s'installer pendant que le message est affiché.
-        if (browser == null) {
+    public void tick(){
+        if(failure!=null)return;
+        if(browser==null){
+            if(MCEF.initializationState()==fr.eriniumgroup.mcef.client.CefStartup.State.FAILED){failPage(Component.translatable("erinium_mcef.screen.init_failed"));return;}
             openPage();
+        }else if(browser.getTotalPaints()==0&&System.nanoTime()-openedAtNs>15_000_000_000L){
+            failPage(Component.translatable("erinium_mcef.screen.timeout"));
         }
     }
-
-    private void openPage() {
-        if (browser == null) {
-            if (!pagesReady()) {
-                return;
+    private void deferFailure(MCEFBrowser expected,Component reason){
+        minecraft.tell(()->{if(browser==expected&&failure==null&&minecraft.screen==this)failPage(reason);});
+    }
+    private void configureBrowser(MCEFBrowser b){
+        var client=MCEF.getClient();
+        client.addLoadHandler(b,new org.cef.handler.CefLoadHandlerAdapter(){
+            @Override public void onLoadStart(org.cef.browser.CefBrowser ignored,org.cef.browser.CefFrame frame,org.cef.network.CefRequest.TransitionType transition){
+                if(frame!=null&&frame.isMain())minecraft.tell(()->{if(browser==b&&failure==null&&minecraft.screen==WebScreen.this)onMainPageLoading();});
             }
-            browser = WebBridge.open(mod, path, transparent(), listener::onRequest);
-            browser.setFocus(true);
-        }
-        int w = minecraft.getWindow().getWidth();
-        int h = minecraft.getWindow().getHeight();
-        if (w > 0 && h > 0) {
-            browser.resize(w, h);
+            @Override public void onLoadEnd(org.cef.browser.CefBrowser ignored,org.cef.browser.CefFrame frame,int status){
+                if(frame!=null&&frame.isMain()){if(status>=400)deferFailure(b,Component.translatable("erinium_mcef.screen.http_failed",status));else {String url=frame.getURL();minecraft.tell(()->{if(browser==b&&failure==null&&minecraft.screen==WebScreen.this&&mod.owns(url)&&url.equals(b.getURL()))onMainPageLoaded(b,url);});}}
+            }
+            @Override public void onLoadError(org.cef.browser.CefBrowser ignored,org.cef.browser.CefFrame frame,ErrorCode code,String text,String url){
+                if(frame!=null&&frame.isMain()&&code!=ErrorCode.ERR_ABORTED)deferFailure(b,Component.translatable("erinium_mcef.screen.load_failed"));
+            }
+        });
+        client.addRequestHandler(b,new org.cef.handler.CefRequestHandlerAdapter(){
+            @Override public void onRenderProcessTerminated(org.cef.browser.CefBrowser ignored,TerminationStatus status){
+                deferFailure(b,Component.translatable("erinium_mcef.screen.renderer_failed"));
+            }
+        });
+    }
+    private void failPage(Component reason){
+        if(failure!=null)return;failure=reason;
+        MCEFBrowser old=browser;browser=null;blockedKeys.clear();
+        if(old!=null)try{WebBridge.close(old);}catch(RuntimeException|LinkageError cleanup){MCEF.LOGGER.warn("Could not close failed page",cleanup);}
+        Screen fallback=fallbackScreen(reason);
+        if(fallback!=null&&minecraft!=null&&minecraft.screen==this)minecraft.setScreen(fallback);
+    }
+    private void openPage(){
+        if(failure!=null)return;
+        try{
+            if(browser==null){
+                if(!pagesReady())return;
+                browser=WebBridge.openQueries(mod,path,transparent(),this::onWebQuery,listener.allowPersistentQueries(),this::configureBrowser);
+                openedAtNs=System.nanoTime();browser.setFocus(true);
+            }
+            int w=minecraft.getWindow().getWidth(),h=minecraft.getWindow().getHeight();
+            if(w>0&&h>0)browser.resize(w,h);
+        }catch(RuntimeException|LinkageError error){
+            MCEF.LOGGER.warn("Could not open MCEF page",error);failPage(Component.translatable("erinium_mcef.screen.load_failed"));
         }
     }
 
     @Override
     public void removed() {
+        blockedKeys.clear();
         if (browser != null) {
             WebBridge.close(browser);
             browser = null;
@@ -138,12 +187,13 @@ public class WebScreen extends Screen {
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         renderUnder(graphics, partialTick);
         if (browser == null) {
-            graphics.drawCenteredString(font, Component.translatable("erinium_mcef.screen.unavailable"),
+            graphics.drawCenteredString(font,failure==null?Component.translatable("erinium_mcef.screen.unavailable"):failure,
                     width / 2, height / 2 - 10, 0xFFFFFF);
             graphics.drawCenteredString(font, unavailableHint(), width / 2, height / 2 + 6, 0xAAAAAA);
             return;
         }
         if (browser.getTotalPaints() == 0) {
+            graphics.drawCenteredString(font,Component.translatable("erinium_mcef.screen.unavailable"),width/2,height/2,0xffffff);
             return;
         }
         // Ce qui est dessiné dessous part à la carte graphique avant la page.
@@ -171,6 +221,7 @@ public class WebScreen extends Screen {
             RenderSystem.disableBlend();
         }
         RenderSystem.enableDepthTest();
+        renderOver(graphics,partialTick);
     }
 
     /** Des unités de l'interface du jeu aux pixels de la page. */
@@ -218,6 +269,7 @@ public class WebScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if(!browserShortcutsEnabled()&&BrowserShortcutPolicy.blocked(keyCode,modifiers)){blockedKeys.add(keyCode);return true;}
         if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
             if (closable()) {
                 onClose();
@@ -232,6 +284,7 @@ public class WebScreen extends Screen {
 
     @Override
     public boolean keyReleased(int keyCode, int scanCode, int modifiers) {
+        if(blockedKeys.remove(keyCode))return true;
         if (browser != null) {
             browser.sendKeyRelease(keyCode, scanCode, modifiers);
         }
@@ -240,6 +293,7 @@ public class WebScreen extends Screen {
 
     @Override
     public boolean charTyped(char c, int modifiers) {
+        if(!browserShortcutsEnabled()&&(modifiers&(GLFW.GLFW_MOD_CONTROL|GLFW.GLFW_MOD_SUPER))!=0&&(modifiers&GLFW.GLFW_MOD_ALT)==0&&("rR+-0=".indexOf(c)>=0))return true;
         if (browser != null) {
             // Le caractère arrive déjà composé : les modificateurs (AltGr vaut Ctrl+Alt) n'ont plus à être transmis.
             browser.sendKeyTyped(c, 0);

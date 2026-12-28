@@ -24,6 +24,7 @@
   }
   window.erinium = {
     recevoir: function (message) {
+      if(message.probeAsync){runBridgeProbe();return;}
       if (message.goto) {
         location.href = message.goto;
         return;
@@ -34,6 +35,15 @@
       say({ echo: message });
     }
   };
+  function runBridgeProbe(){
+    let result={updates:[]},done=0;
+    function finish(){if(++done===3)say({bridgeProbeResult:result});}
+    window.cefQuery({request:JSON.stringify({bridgeProbe:'once'}),onSuccess:v=>{result.reply=v;finish();},onFailure:n=>{result.reply='error:'+n;finish();}});
+    window.cefQuery({request:JSON.stringify({bridgeProbe:'failure'}),onSuccess:v=>{result.failure=0;finish();},onFailure:n=>{result.failure=n;finish();}});
+    let stream=window.cefQuery({request:JSON.stringify({bridgeProbe:'stream'}),persistent:true,onSuccess:v=>{
+      result.updates.push(v);if(result.updates.length===2){window.cefQueryCancel(stream);finish();}
+    },onFailure:n=>{result.streamFailure=n;finish();}});
+  }
   var field = document.getElementById('field');
   // Entrée n'envoie aucun caractère depuis le jeu : la page la reconnaît à la touche.
   field.addEventListener('keydown', function (e) {
@@ -49,6 +59,14 @@
     square.style.transform = 'translateX(' + ((t / 2) % 500) + 'px)';
     requestAnimationFrame(frame);
   });
+  Promise.all([
+    fetch('bridge.html?v=2').then(r=>r.status),
+    fetch('missing-resource-for-qa.txt').then(r=>r.status),
+    fetch('mod://erinium_mcef_other/other.html').then(()=>false,()=>true),
+    fetch('range-fixture.txt',{headers:{Range:'bytes=2-5'}}).then(async r=>({status:r.status,contentRange:r.headers.get('Content-Range'),body:await r.text()})),
+    fetch('range-fixture.txt',{headers:{Range:'bytes=99-'}}).then(r=>({status:r.status,contentRange:r.headers.get('Content-Range')}))
+  ]).then(([existing,missing,crossDenied,range,unsatisfied])=>say({resourceProbe:{existing,missing,crossDenied,range,unsatisfied,origin:location.origin}}),
+    e=>say({resourceProbe:{error:String(e),origin:location.origin}}));
   say({ ready: true });
 </script>
 </body>

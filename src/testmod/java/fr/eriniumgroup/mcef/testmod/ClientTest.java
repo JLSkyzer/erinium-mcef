@@ -47,7 +47,7 @@ public final class ClientTest {
     private static final int TICKS_MAX = 20 * 60;
     private static final int TICKS_MAX_CEF = 20 * 240;
 
-    private enum Step { MENU, READY, ECHO, CLICK, TYPE, RESULT, RATE, ISOLATION, FOREIGN, AFTER_FOREIGN, ESCAPE, NOT_READY, DONE }
+    private enum Step { MENU, READY, BRIDGE, ECHO, CLICK, TYPE, RESULT, RATE, ISOLATION, FOREIGN, AFTER_FOREIGN, ESCAPE, NOT_READY, DONE }
 
     private static Step step = Step.MENU;
     private static int ticks;
@@ -62,7 +62,11 @@ public final class ClientTest {
     private static int rate;
     private static WebScreen screen;
     private static MCEFBrowser background;
-    private static boolean closed;
+    private static boolean closed,requestedStartup;
+    private static final boolean MISSING_RUNTIME=Boolean.getBoolean("erinium_mcef.testMissingRuntime");
+    private static volatile fr.eriniumgroup.mcef.client.web.WebQuery subscription;
+    private static volatile boolean subscriptionClosed;
+    private static final List<String> scopedMain=Collections.synchronizedList(new ArrayList<>()),scopedOther=Collections.synchronizedList(new ArrayList<>());
 
     private ClientTest() {
     }
@@ -73,6 +77,18 @@ public final class ClientTest {
             received.add(request);
         }
 
+        @Override public boolean allowPersistentQueries(){return true;}
+        @Override public void onQuery(fr.eriniumgroup.mcef.client.web.WebQuery query){
+            JsonObject request=JsonParser.parseString(query.request()).getAsJsonObject();
+            if(!request.has("bridgeProbe")){onRequest(query.request());query.success("");return;}
+            switch(request.get("bridgeProbe").getAsString()){
+                case "once" -> java.util.concurrent.CompletableFuture.delayedExecutor(150,java.util.concurrent.TimeUnit.MILLISECONDS).execute(()->query.success("real-reply"));
+                case "failure" -> query.failure(422,"intentional");
+                case "stream" -> {subscription=query;query.onClosed(()->subscriptionClosed=true);query.success("first");
+                    java.util.concurrent.CompletableFuture.delayedExecutor(150,java.util.concurrent.TimeUnit.MILLISECONDS).execute(()->query.success("second"));}
+                default -> query.failure(400,"unknown probe");
+            }
+        }
         @Override
         public void onClosed() {
             closed = true;
@@ -81,7 +97,7 @@ public final class ClientTest {
 
     @SubscribeEvent
     public static void onClientTick(TickEvent.ClientTickEvent event) {
-        if (!TestFlag.active() || event.phase != TickEvent.Phase.END || step == Step.DONE) {
+        if (Boolean.getBoolean("erinium_mcef.testResourceDiagnostic") || Boolean.getBoolean("erinium_mcef.testLayout") || !TestFlag.active() || event.phase != TickEvent.Phase.END || step == Step.DONE) {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
@@ -102,7 +118,18 @@ public final class ClientTest {
         }
         switch (step) {
             case MENU -> {
-                if (minecraft.screen instanceof TitleScreen && minecraft.getOverlay() == null && MCEF.isInitialized()) {
+                if (minecraft.screen instanceof TitleScreen && minecraft.getOverlay() == null) {
+                    if(!requestedStartup){
+                        note("Chromium inactif avant première demande",MCEF.initializationState()==fr.eriniumgroup.mcef.client.CefStartup.State.IDLE&&!MCEF.isReady());
+                        requestedStartup=true;MCEF.requestInitialization();return;
+                    }
+                    if(MISSING_RUNTIME){
+                        if(MCEF.initializationState()!=fr.eriniumgroup.mcef.client.CefStartup.State.FAILED)return;
+                        note("runtime absent sans crash Minecraft",!MCEF.isReady()&&minecraft.screen instanceof TitleScreen);
+                        screen=new WebScreen(PAGES,Component.literal("missing runtime"),PAGE,LISTENER);
+                        minecraft.setScreen(screen);next(Step.NOT_READY);return;
+                    }
+                    if(!MCEF.isReady())return;
                     minecraft.options.pauseOnLostFocus = false;
                     listenToConsole();
                     background = WebBridge.open(OTHER, "other.html", false, receivedByOther::add);
@@ -113,12 +140,38 @@ public final class ClientTest {
                 }
             }
             case READY -> {
-                if (first(received, "ready") != null && receivedByOther.stream().anyMatch(r -> r.contains("other-ready"))) {
-                    JsonObject message = new JsonObject();
-                    message.addProperty("ping", 42);
-                    message.add("texts", PAGES.texts("testmod."));
-                    screen.push(message.toString());
-                    next(Step.ECHO);
+                if (received.stream().anyMatch(r->r.contains("\"ready\"")) && received.stream().anyMatch(r->r.contains("\"resourceProbe\"")) && receivedByOther.stream().anyMatch(r -> r.contains("other-ready"))) {
+                    first(received,"ready");
+                    JsonObject probe=first(received,"resourceProbe").getAsJsonObject("resourceProbe");
+                    results.add("resourceProbe",probe);
+                    note("origine standard mod isolée",probe.has("origin")&&probe.get("origin").getAsString().equals("mod://"+TestMod.MOD_ID));
+                    note("requête locale avec query string",probe.has("existing")&&probe.get("existing").getAsInt()==200);
+                    note("ressource absente retourne 404",probe.has("missing")&&probe.get("missing").getAsInt()==404);
+                    note("fetch inter-origine refuse",probe.has("crossDenied")&&probe.get("crossDenied").getAsBoolean());
+                    var range=probe.getAsJsonObject("range");var unsatisfied=probe.getAsJsonObject("unsatisfied");
+                    note("Range 206 exact",range!=null&&range.get("status").getAsInt()==206&&range.get("body").getAsString().equals("2345")&&range.get("contentRange").getAsString().equals("bytes 2-5/10"));
+                    note("Range 416 exact",unsatisfied!=null&&unsatisfied.get("status").getAsInt()==416&&unsatisfied.get("contentRange").getAsString().equals("bytes */10"));
+                    MCEF.getClient().addDisplayHandler(screen.browser(),scopedConsole(scopedMain));
+                    MCEF.getClient().addDisplayHandler(background,scopedConsole(scopedOther));
+                    screen.browser().executeJavaScript("console.log('scoped-main')",screen.browser().getURL(),0);
+                    background.executeJavaScript("console.log('scoped-other')",background.getURL(),0);
+                    screen.push("{\"probeAsync\":true}");
+                    next(Step.BRIDGE);
+                }
+            }
+            case BRIDGE -> {
+                if(subscriptionClosed&&scopedMain.contains("scoped-main")&&scopedOther.contains("scoped-other")){
+                    var result=first(received,"bridgeProbeResult");if(result==null)break;
+                    var proof=result.getAsJsonObject("bridgeProbeResult");
+                    results.add("bridgeProbeResult",proof);
+                    note("réponse asynchrone réelle",proof.get("reply").getAsString().equals("real-reply"));
+                    note("échec de requête transmis",proof.get("failure").getAsInt()==422);
+                    var updates=proof.getAsJsonArray("updates");
+                    note("requête persistante deux réponses",updates.size()==2&&updates.get(0).getAsString().equals("first")&&updates.get(1).getAsString().equals("second"));
+                    note("annulation JS ferme abonnement",subscriptionClosed&&subscription!=null&&!subscription.isActive()&&!subscription.success("late"));
+                    note("répartiteur par navigateur isolé",!scopedMain.contains("scoped-other")&&!scopedOther.contains("scoped-main"));
+                    JsonObject message = new JsonObject();message.addProperty("ping",42);message.add("texts",PAGES.texts("testmod."));
+                    screen.push(message.toString());next(Step.ECHO);
                 }
             }
             case ECHO -> {
@@ -223,6 +276,7 @@ public final class ClientTest {
             }
             case NOT_READY -> {
                 if (ticks == 20) {
+                    if(MISSING_RUNTIME)note("secours natif après échec",screen.browser()==null&&screen.pageFailure()!=null);
                     capture(minecraft, "not-ready");
                 } else if (ticks >= 40) {
                     Screen before = minecraft.screen;
@@ -236,6 +290,11 @@ public final class ClientTest {
         }
     }
 
+    private static CefDisplayHandlerAdapter scopedConsole(List<String> target){
+        return new CefDisplayHandlerAdapter(){
+            @Override public boolean onConsoleMessage(CefBrowser browser,CefSettings.LogSeverity level,String message,String source,int line){target.add(message);return false;}
+        };
+    }
     private static void listenToConsole() {
         MCEF.getClient().addDisplayHandler(new CefDisplayHandlerAdapter() {
             @Override

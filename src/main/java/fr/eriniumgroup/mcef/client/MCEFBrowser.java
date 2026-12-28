@@ -459,6 +459,7 @@ public class MCEFBrowser extends CefBrowserOsr {
 
     // Closing
     public void close() {
+        fr.eriniumgroup.mcef.client.web.WebBridge.browserClosed(this);
         MCEF.unregister(this);
         renderer.cleanup();
         cursorChangeListener.onCursorChange(0);

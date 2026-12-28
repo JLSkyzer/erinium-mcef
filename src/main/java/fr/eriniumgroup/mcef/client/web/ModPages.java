@@ -32,12 +32,13 @@ public record ModPages(String namespace) {
 
     /** L'adresse d'une page : {@code url("menu/index.html")} donne {@code mod://monmod/menu/index.html}. */
     public String url(String path) {
-        return "mod://" + namespace + "/" + path.replaceFirst("^/+", "");
+        String url="mod://" + namespace + "/" + path.replaceFirst("^/+", "");
+        if(!owns(url))throw new IllegalArgumentException("Invalid local page path");return url;
     }
 
     /** Vrai pour une page embarquée de ce mod, et pour elle seule : le pont ne répond à aucune autre. */
     public boolean owns(String url) {
-        return url != null && url.startsWith("mod://" + namespace + "/") && !url.contains("..");
+        return fr.eriniumgroup.mcef.client.ModSchemePaths.owns(namespace,url);
     }
 
     /**

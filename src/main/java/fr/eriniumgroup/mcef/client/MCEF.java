@@ -43,7 +43,7 @@ public final class MCEF {
     public static final Logger LOGGER = LoggerFactory.getLogger("MCEF");
     private static MCEFSettings settings;
     private static MCEFApp app;
-    private static MCEFClient client;
+    private static volatile MCEFClient client;
 
     private static final ArrayList<MCEFInitListener> awaitingInit = new ArrayList<>();
 
@@ -53,7 +53,19 @@ public final class MCEF {
     private static volatile boolean externalFrames;
 
     public static void scheduleForInit(MCEFInitListener task) {
-        awaitingInit.add(task);
+        Objects.requireNonNull(task);
+        synchronized(awaitingInit){
+            if(!isReady()&&CefStartup.state()!=CefStartup.State.FAILED&&CefStartup.state()!=CefStartup.State.STOPPED){
+                awaitingInit.add(task);CefStartup.request();return;
+            }
+        }
+        var mc=Minecraft.getInstance();if(mc!=null)mc.tell(()->notifyOne(task,isReady()));
+    }
+    private static void notifyOne(MCEFInitListener listener,boolean success){try{listener.onInit(success);}catch(RuntimeException e){LOGGER.warn("MCEF init listener failed",e);}}
+    static void notifyStartup(boolean success){
+        List<MCEFInitListener> listeners;
+        synchronized(awaitingInit){listeners=List.copyOf(awaitingInit);awaitingInit.clear();}
+        for(var listener:listeners)notifyOne(listener,success);
     }
 
     public static Logger getLogger() {
@@ -64,7 +76,7 @@ public final class MCEF {
      * Get access to various settings for MCEF.
      * @return Returns the existing {@link MCEFSettings} or creates a new {@link MCEFSettings} and loads from disk (blocking)
      */
-    public static MCEFSettings getSettings() {
+    public static synchronized MCEFSettings getSettings() {
         if (settings == null) {
             settings = new MCEFSettings();
             try {
@@ -76,44 +88,26 @@ public final class MCEF {
         return settings;
     }
 
-    /**
-     * Appelé par {@code CefInitMixin}.
-     * This should not be called by anything else.
-     */
+    /** Internal first-use startup on the Minecraft client thread. Does not retry a failed native initialization. */
     public static boolean initialize() {
-        MCEF.getLogger().info("Initializing CEF on " + MCEFPlatform.getPlatform().getNormalizedName() + "...");
-        if (CefUtil.init()) {
-            app = new MCEFApp(CefUtil.getCefApp());
-            client = new MCEFClient(CefUtil.getCefClient());
-
-            awaitingInit.forEach(t -> t.onInit(true));
-            awaitingInit.clear();
-            MCEF.getLogger().info("Chromium Embedded Framework initialized");
-
-            app.getHandle().registerSchemeHandlerFactory(
-                    "mod", "",
-                    (browser, frame, url, request) -> new ModScheme(request.getURL())
-            );
-
-            // Handle shutdown events, macOS is special
-            // These are important; the jcef process will linger around if not done
-            MCEFPlatform platform = MCEFPlatform.getPlatform();
-            if (platform.isLinux() || platform.isWindows()) {
-                Runtime.getRuntime().addShutdownHook(new Thread(MCEF::shutdown, "MCEF-Shutdown"));
-            } else if (platform.isMacOS()) {
-                CefUtil.getCefApp().macOSTerminationRequestRunnable = () -> {
-                    shutdown();
-                    Minecraft.getInstance().stop();
-                };
-            }
-
+        if(isReady())return true;
+        if(CefStartup.state()!=CefStartup.State.STARTING||!Minecraft.getInstance().isSameThread()){CefStartup.request();return false;}
+        try{
+            LOGGER.info("Initializing CEF on {}...",MCEFPlatform.getPlatform().getNormalizedName());
+            if(!CefUtil.init())throw new IllegalStateException("CEF startup returned false");
+            app=new MCEFApp(CefUtil.getCefApp());client=new MCEFClient(CefUtil.getCefClient());
+            if(!app.getHandle().registerSchemeHandlerFactory("mod","",(browser,frame,url,request)->new ModScheme(request.getURL())))
+                throw new IllegalStateException("Could not register local scheme factory");
+            MCEFPlatform platform=MCEFPlatform.getPlatform();
+            if(platform.isLinux()||platform.isWindows())Runtime.getRuntime().addShutdownHook(new Thread(MCEF::shutdown,"MCEF-Shutdown"));
+            else if(platform.isMacOS())CefUtil.getCefApp().macOSTerminationRequestRunnable=()->{shutdown();Minecraft.getInstance().stop();};
+            LOGGER.info("Chromium Embedded Framework initialized");
             return true;
+        }catch(RuntimeException|LinkageError failure){
+            LOGGER.error("Chromium initialization failed; retaining native Minecraft UI.",failure);
+            try{CefUtil.shutdown();}catch(RuntimeException|LinkageError cleanup){failure.addSuppressed(cleanup);}
+            client=null;app=null;return false;
         }
-        awaitingInit.forEach(t -> t.onInit(false));
-        awaitingInit.clear();
-        MCEF.getLogger().error("Could not initialize Chromium Embedded Framework");
-        shutdown();
-        return false;
     }
 
     /**
@@ -225,27 +219,28 @@ public final class MCEF {
      * Check if MCEF is initialized.
      * @return true if MCEF is initialized correctly, false if not
      */
-    public static boolean isInitialized() {
-        return client != null;
-    }
+    /** Compatibility for older consumers that poll before opening a page: polling counts as demand. */
+    public static boolean isInitialized(){if(!isReady())CefStartup.request();return isReady();}
+    /** Pure non-starting status; use in render loops or when merely displaying diagnostics. */
+    public static boolean isReady(){return client!=null&&CefStartup.state()==CefStartup.State.READY;}
+    public static CefStartup.State initializationState(){return CefStartup.state();}
+    public static void requestInitialization(){CefStartup.request();}
 
     /**
      * Request a shutdown of MCEF/CEF. Nothing will happen if not initialized.
      */
-    public static void shutdown() {
-        if (isInitialized()) {
-            CefUtil.shutdown();
-            client = null;
-            app = null;
-        }
+    public static void shutdown(){
+        CefStartup.stop();
+        fr.eriniumgroup.mcef.client.web.WebBridge.shutdown();
+        try{CefUtil.shutdown();}catch(RuntimeException|LinkageError failure){LOGGER.warn("MCEF shutdown incomplete",failure);}
+        finally{client=null;app=null;}
     }
 
     /**
      * Check if MCEF has been initialized, throws a {@link RuntimeException} if not.
      */
     private static void assertInitialized() {
-        if (!isInitialized())
-            throw new RuntimeException("Chromium Embedded Framework was never initialized.");
+        if(!isReady()){CefStartup.request();throw new IllegalStateException("Chromium is not ready: "+CefStartup.state());}
     }
 
     /** Ressource de la bibliothèque qui porte le commit du fork de java-cef (copiée de {@code src/jcef} au build). */

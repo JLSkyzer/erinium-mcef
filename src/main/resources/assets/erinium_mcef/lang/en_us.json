@@ -5,5 +5,10 @@
   "erinium_mcef.download.title": "Downloading the browser libraries…",
   "erinium_mcef.download.checksum": "Downloading the checksum",
   "erinium_mcef.download.chromium": "Downloading Chromium",
-  "erinium_mcef.download.extract": "Extracting"
+  "erinium_mcef.download.extract": "Extracting",
+  "erinium_mcef.screen.init_failed": "Chromium could not start. Native interfaces remain available.",
+  "erinium_mcef.screen.timeout": "The page did not respond in time.",
+  "erinium_mcef.screen.http_failed": "The local page is unavailable or invalid (HTTP %s).",
+  "erinium_mcef.screen.load_failed": "The mod page could not be loaded.",
+  "erinium_mcef.screen.renderer_failed": "The browser renderer for this page stopped."
 }

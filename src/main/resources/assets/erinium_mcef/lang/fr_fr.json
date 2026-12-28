@@ -5,5 +5,10 @@
   "erinium_mcef.download.title": "Téléchargement des bibliothèques du navigateur…",
   "erinium_mcef.download.checksum": "Téléchargement de la somme de contrôle",
   "erinium_mcef.download.chromium": "Téléchargement de Chromium",
-  "erinium_mcef.download.extract": "Extraction"
+  "erinium_mcef.download.extract": "Extraction",
+  "erinium_mcef.screen.init_failed": "Chromium n’a pas pu démarrer. L’interface native reste disponible.",
+  "erinium_mcef.screen.timeout": "La page n’a pas répondu à temps.",
+  "erinium_mcef.screen.http_failed": "La page locale est introuvable ou invalide (HTTP %s).",
+  "erinium_mcef.screen.load_failed": "La page du mod n’a pas pu être chargée.",
+  "erinium_mcef.screen.renderer_failed": "Le navigateur de cette page s’est arrêté."
 }

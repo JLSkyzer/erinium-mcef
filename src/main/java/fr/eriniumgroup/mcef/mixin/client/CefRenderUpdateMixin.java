@@ -37,7 +37,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public class CefRenderUpdateMixin {
     @Inject(at = @At("HEAD"), method = "render")
     public void preRender(float partialTicks, long nanoTime, boolean renderLevel, CallbackInfo ci) {
-        if (MCEF.isInitialized()) {
+        if (MCEF.isReady()) {
             MCEF.pumpExternalFrames(System.nanoTime());
             MCEF.getApp().getHandle().N_DoMessageLoopWork();
         }

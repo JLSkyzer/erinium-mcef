@@ -35,6 +35,10 @@ public final class MIMEUtil {
         return switch (ext) {
             case "htm", "html" -> "text/html";
             case "css" -> "text/css";
+            case "woff" -> "font/woff";
+            case "woff2" -> "font/woff2";
+            case "ttf" -> "font/ttf";
+            case "otf" -> "font/otf";
             case "pdf" -> "application/pdf";
             case "xz" -> "application/x-xz";
             case "tar" -> "application/x-tar";

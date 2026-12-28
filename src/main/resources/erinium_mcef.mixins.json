@@ -5,8 +5,6 @@
   "refmap": "erinium_mcef.refmap.json",
   "compatibilityLevel": "JAVA_16",
   "client": [
-    "client.CefDownloadMixin",
-    "client.CefInitMixin",
     "client.CefRenderUpdateMixin",
     "client.CefWindowsShutdownMixin"
   ],

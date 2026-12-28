@@ -172,38 +172,31 @@ public class MCEFDownloader {
         }
     }
 
-    private static void downloadFile(String urlString, File outputFile) throws IOException {
-        try {
-            MCEF.getLogger().info(urlString + " -> " + outputFile.getCanonicalPath());
-
-            URL url = new URL(urlString);
-            HttpURLConnection urlConnection = (HttpURLConnection) url.openConnection();
-
-            if (urlConnection.getResponseCode() != 200) {
-                throw new IOException();
+    private static final long MAX_ARCHIVE_BYTES=1024L*1024*1024,MAX_CHECKSUM_BYTES=16384;
+    private static void downloadFile(String urlString,File outputFile)throws IOException{
+        URL url=new URL(urlString);
+        if(!url.getProtocol().equals("https")&&!url.getProtocol().equals("http"))throw new IOException("Unsupported runtime download protocol");
+        java.nio.file.Path target=outputFile.toPath().toAbsolutePath();
+        HttpURLConnection connection=(HttpURLConnection)url.openConnection();
+        java.nio.file.Path temp=Files.createTempFile(target.getParent(),"mcef-download-",".part");
+        connection.setConnectTimeout(10_000);connection.setReadTimeout(15_000);
+        long limit=outputFile.getName().endsWith(".sha256.temp")?MAX_CHECKSUM_BYTES:MAX_ARCHIVE_BYTES;
+        long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.MINUTES.toNanos(10);
+        try{
+            if(connection.getResponseCode()!=200)throw new IOException("HTTP "+connection.getResponseCode());
+            long expected=connection.getContentLengthLong();if(expected>limit)throw new IOException("Native download exceeds size budget");
+            long total=0;byte[] buffer=new byte[65536];
+            try(InputStream in=new BufferedInputStream(connection.getInputStream());OutputStream out=Files.newOutputStream(temp)){
+                int n;
+                while((n=in.read(buffer))!=-1){
+                    if(Thread.currentThread().isInterrupted()||System.nanoTime()>deadline)throw new IOException("Native download timeout");
+                    total+=n;if(total>limit)throw new IOException("Native download exceeds size budget");
+                    out.write(buffer,0,n);if(expected>0)MCEFDownloadListener.INSTANCE.setProgress((float)total/expected);
+                }
             }
-
-            int fileSize = urlConnection.getContentLength();
-
-            BufferedInputStream inputStream = new BufferedInputStream(url.openStream());
-            FileOutputStream outputStream = new FileOutputStream(outputFile);
-
-            byte[] buffer = new byte[2048];
-            int count;
-            int readBytes = 0;
-            while ((count = inputStream.read(buffer)) != -1) {
-                outputStream.write(buffer, 0, count);
-                readBytes += count;
-                float percentComplete = (float) readBytes / fileSize;
-                MCEFDownloadListener.INSTANCE.setProgress(percentComplete);
-                buffer = new byte[Math.max(2048, inputStream.available())];
-            }
-
-            inputStream.close();
-            outputStream.close();
-        } catch (IOException e) {
-            throw new IOException("Failed to download " + urlString);
-        }
+            if(total==0||(expected>=0&&expected!=total))throw new IOException("Incomplete native download");
+            Files.move(temp,target,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+        }finally{connection.disconnect();Files.deleteIfExists(temp);}
     }
 
     static void extractTarGz(File tarGzFile, File outputDirectory) throws IOException {
@@ -212,27 +205,32 @@ public class MCEFDownloader {
         outputDirectory.mkdirs();
 
         long fileSize = tarGzFile.length();
-        long totalBytesRead = 0;
+        long totalBytesRead = 0;int fileCount=0;
 
         try (TarArchiveInputStream tarInput = new TarArchiveInputStream(new GzipCompressorInputStream(new FileInputStream(tarGzFile)))) {
             TarArchiveEntry entry;
             while ((entry = tarInput.getNextTarEntry()) != null) {
+                if(++fileCount>50_000||Thread.currentThread().isInterrupted())throw new IOException("Native archive entry limit");
                 if (entry.isDirectory()) {
                     continue;
                 }
 
-                File outputFile = new File(outputDirectory, entry.getName());
-                outputFile.getParentFile().mkdirs();
+                java.nio.file.Path root=outputDirectory.toPath().toAbsolutePath().normalize();
+                java.nio.file.Path path=root.resolve(entry.getName()).normalize();
+                if(!path.startsWith(root)||path.equals(root)||!entry.isFile()||entry.isSymbolicLink()||entry.isLink())throw new IOException("Unsafe native archive member");
+                for(java.nio.file.Path part=path;part!=null&&part.startsWith(root);part=part.getParent())
+                    if(Files.isSymbolicLink(part))throw new IOException("Symbolic link in native extraction path");
+                File outputFile=path.toFile();Files.createDirectories(path.getParent());
 
                 try (OutputStream outputStream = new FileOutputStream(outputFile)) {
                     byte[] buffer = new byte[4096];
                     int bytesRead;
                     while ((bytesRead = tarInput.read(buffer)) != -1) {
                         outputStream.write(buffer, 0, bytesRead);
-                        totalBytesRead += bytesRead;
+                        totalBytesRead += bytesRead;if(totalBytesRead>2L*1024*1024*1024||Thread.currentThread().isInterrupted())throw new IOException("Native extraction limit");
                         float percentComplete = (((float) totalBytesRead / fileSize) / 2.6158204f); // Roughly the compression ratio
                         MCEFDownloadListener.INSTANCE.setProgress(percentComplete);
-                        buffer = new byte[Math.max(4096, tarInput.available())];
+                        // Reuse fixed buffer: no allocation proportional to available().
                     }
                 }
             }
