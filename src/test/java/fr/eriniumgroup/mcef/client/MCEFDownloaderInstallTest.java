@@ -45,6 +45,18 @@ class MCEFDownloaderInstallTest {
     }
 
     @Test
+    void offlineCacheMustMatchTheEmbeddedCommit() throws IOException {
+        Files.writeString(dir.resolve("windows_amd64.tar.gz.sha256"),"abc");
+        Path root=Files.createDirectories(dir.resolve("windows_amd64"));
+        for(String name : java.util.List.of("jcef.dll","libcef.dll","jcef_helper.exe","icudtl.dat","resources.pak"))Files.writeString(root.resolve(name),"x");
+        assertFalse(MCEFDownloader.nativesInstalledForCommit(dir.toFile(),"windows_amd64","new"));
+        Files.writeString(root.resolve(".mcef-cef-commit"),"old");
+        assertFalse(MCEFDownloader.nativesInstalledForCommit(dir.toFile(),"windows_amd64","new"));
+        Files.writeString(root.resolve(".mcef-cef-commit"),"new");
+        assertTrue(MCEFDownloader.nativesInstalledForCommit(dir.toFile(),"windows_amd64","new"));
+    }
+
+    @Test
     void uneInstallationSansSonDossierDePlateformeNEstPasInstallee() throws IOException {
         Files.writeString(dir.resolve("windows_amd64.tar.gz.sha256"), "abc");
         assertFalse(MCEFDownloader.nativesInstalled(dir.toFile(), "windows_amd64"));
@@ -65,11 +77,16 @@ class MCEFDownloaderInstallTest {
     }
 
     @Test
-    void sommeEtDossierNonVideFontUneInstallation() throws IOException {
+    void sommeEtBibliothequesCompletesFontUneInstallation() throws IOException {
         Files.writeString(dir.resolve("windows_amd64.tar.gz.sha256"), "abc");
-        Files.createDirectories(dir.resolve("windows_amd64"));
-        Files.writeString(dir.resolve("windows_amd64/jcef.dll"), "x");
+        Path root=Files.createDirectories(dir.resolve("windows_amd64"));
+        Files.writeString(root.resolve("jcef.dll"), "x");
+        assertFalse(MCEFDownloader.nativesInstalled(dir.toFile(), "windows_amd64"));
+        for(String name : java.util.List.of("libcef.dll","jcef_helper.exe","icudtl.dat","resources.pak"))
+            Files.writeString(root.resolve(name),"x");
         assertTrue(MCEFDownloader.nativesInstalled(dir.toFile(), "windows_amd64"));
+        Files.writeString(root.resolve("libcef.dll"),"");
+        assertFalse(MCEFDownloader.nativesInstalled(dir.toFile(), "windows_amd64"));
     }
 
     @Test

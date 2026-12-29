@@ -66,9 +66,11 @@ public class ModScheme implements CefResourceHandler {
             try{
                 var id=new ResourceLocation(p.namespace(),"html/"+p.path());
                 // Reloadable resource manager first: resource packs may replace bundled assets.
-                var resource=Minecraft.getInstance().getResourceManager().getResource(id);
-                if(resource.isPresent())stream=resource.get().open();
-                else stream=ModScheme.class.getClassLoader().getResourceAsStream(ModSchemePaths.resourcePath(p.namespace(),p.path()));
+                // Developer opt-in roots shadow packs only in development; production never reads disk roots.
+                stream=DevPageResources.open(p.namespace(),p.path());
+                if(stream==null){var resource=Minecraft.getInstance().getResourceManager().getResource(id);
+                    if(resource.isPresent())stream=resource.get().open();
+                    else stream=ModScheme.class.getClassLoader().getResourceAsStream(ModSchemePaths.resourcePath(p.namespace(),p.path()));}
                 if(stream==null)error(404,"Not Found");
                 else{
                     int dot=p.path().lastIndexOf('.');

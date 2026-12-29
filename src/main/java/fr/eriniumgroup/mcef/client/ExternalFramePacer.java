@@ -18,6 +18,7 @@ public final class ExternalFramePacer {
      * @param fps cadence voulue, 1 ou plus
      * @return vrai s'il faut demander une image à ce passage
      */
+    public void reset(){demarre=false;prochain=0;}
     public boolean tick(long nowNanos, int fps) {
         long intervalle = SECONDE / Math.max(1, fps);
         if (!demarre) {

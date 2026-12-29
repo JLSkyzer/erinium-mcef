@@ -34,8 +34,6 @@ import org.cef.event.CefMouseEvent;
 import org.cef.event.CefMouseWheelEvent;
 import org.cef.misc.CefCursorType;
 import org.lwjgl.glfw.GLFW;
-import org.lwjgl.system.MemoryUtil;
-import org.lwjgl.system.libc.LibCString;
 
 import java.awt.*;
 import java.nio.ByteBuffer;
@@ -78,10 +76,59 @@ public class MCEFBrowser extends CefBrowserOsr {
      * CEF is a bit odd and implements mouse buttons as a part of modifier flags.
      */
     private int btnMask = 0;
+    private final MouseClickTracker clicks=new MouseClickTracker();
+    // GLFW lock bits overlap the legacy CEF mouse-button flags; only keyboard modifiers here.
+    private static int keyboardModifiers(int modifiers){return modifiers&(GLFW_MOD_SHIFT|GLFW_MOD_CONTROL|GLFW_MOD_ALT|GLFW_MOD_SUPER);}
+    public static int currentMouseModifiers(){long window=Minecraft.getInstance().getWindow().getWindow();int result=0;
+        if(glfwGetKey(window,GLFW_KEY_LEFT_SHIFT)==GLFW_PRESS||glfwGetKey(window,GLFW_KEY_RIGHT_SHIFT)==GLFW_PRESS)result|=GLFW_MOD_SHIFT;
+        if(glfwGetKey(window,GLFW_KEY_LEFT_CONTROL)==GLFW_PRESS||glfwGetKey(window,GLFW_KEY_RIGHT_CONTROL)==GLFW_PRESS)result|=GLFW_MOD_CONTROL;
+        if(glfwGetKey(window,GLFW_KEY_LEFT_ALT)==GLFW_PRESS||glfwGetKey(window,GLFW_KEY_RIGHT_ALT)==GLFW_PRESS)result|=GLFW_MOD_ALT;
+        if(glfwGetKey(window,GLFW_KEY_LEFT_SUPER)==GLFW_PRESS||glfwGetKey(window,GLFW_KEY_RIGHT_SUPER)==GLFW_PRESS)result|=GLFW_MOD_SUPER;
+        return result;
+    }
     /** Peintures de la page sur la dernière seconde (Erinium : mesure de la cadence réelle). */
     private final PaintRateMeter paintMeter = new PaintRateMeter();
     private boolean guiFrameRateApplied = false;
+    private volatile int pageFrameRateCap = 120;
+    /** A consumer can lower one page independently; never raises the player's global setting. */
+    public void setPageFrameRateCap(int cap){
+        clientThread();if(cap!=30&&cap!=60&&cap!=120)throw new IllegalArgumentException("page frame rate cap");
+        if(pageFrameRateCap==cap)return;pageFrameRateCap=cap;externalFramePacer.reset();
+        applyGuiFrameRate(MCEF.getGuiFrameRate());
+    }
+    public int getPageFrameRateCap(){return pageFrameRateCap;}
     private final ExternalFramePacer externalFramePacer = new ExternalFramePacer();
+    private volatile boolean suspended;
+    private boolean desiredMuted;
+    private final java.util.Set<Integer> mappedPhysicalKeys=new java.util.HashSet<>();
+    private static boolean physicalKey(int key){return key==GLFW_KEY_ENTER||(key>=GLFW_KEY_KP_0&&key<=GLFW_KEY_KP_EQUAL);}
+    private final java.util.concurrent.atomic.AtomicBoolean closed=new java.util.concurrent.atomic.AtomicBoolean();
+    public boolean isSuspended(){return suspended;}
+    public boolean isPageClosed(){return closed.get()||super.isClosed();}
+    private void clientThread(){if(!Minecraft.getInstance().isSameThread())throw new IllegalStateException("MCEF client thread required");}
+    /** Muting a page never changes Minecraft or the device's global volume. */
+    public boolean setPageAudioMuted(boolean muted){
+        clientThread();if(closed.get())return false;
+        if(!setBrowserAudioMuted(suspended||muted))return false;
+        desiredMuted=muted;return true;
+    }
+    /** Hide the actual OSR browser without destruction; old natives fail closed. */
+    public boolean suspend(){
+        clientThread();if(closed.get()||getTotalPaints()==0)return false;if(suspended)return true;
+        if(!setOsrHidden(true))return false;
+        if(!setBrowserAudioMuted(true)){setOsrHidden(false);return false;}
+        suspended=true;setFocus(false);externalFramePacer.reset();btnMask=0;clicks.reset();mappedPhysicalKeys.clear();
+        if(dragContext.isDragging())cancelDrag();
+        fr.eriniumgroup.mcef.client.web.WebBridge.contextClosed(this);
+        return true;
+    }
+    /** Restore the same browser and last texture, with no navigation or reload. */
+    public boolean resume(){
+        clientThread();if(closed.get())return false;if(!suspended)return true;
+        if(!setOsrHidden(false))return false;
+        if(!setBrowserAudioMuted(desiredMuted)){setOsrHidden(true);return false;}
+        suspended=false;externalFramePacer.reset();setFocus(true);fr.eriniumgroup.mcef.client.web.WebBridge.browserResumed(this);return true;
+    }
 
     // Data relating to popups and graphics
     // Marked as protected in-case a mod wants to extend MCEFBrowser and override the repaint logic
@@ -95,8 +142,8 @@ public class MCEFBrowser extends CefBrowserOsr {
         renderer = new MCEFRenderer(transparent);
         cursorChangeListener = (cefCursorID) -> setCursor(CefCursorType.fromId(cefCursorID));
 
-        Minecraft.getInstance().submit(renderer::initialize);
         MCEF.register(this);
+        Minecraft.getInstance().submit(renderer::initialize);
     }
 
     /**
@@ -107,7 +154,7 @@ public class MCEFBrowser extends CefBrowserOsr {
         // En pilotage externe des images, CEF ignore cette cadence : le métronome (pumpExternalFrame) la porte.
         if (MCEF.isExternalFrames()) return;
         try {
-            setWindowlessFrameRate(GuiFrameRate.effective(rate, false).fps());
+            setWindowlessFrameRate(Math.min(pageFrameRateCap,GuiFrameRate.effective(rate, false).fps()));
         } catch (RuntimeException e) {
             MCEF.getLogger().warn("Could not set the GUI frame rate to " + rate.fps(), e);
         }
@@ -118,7 +165,7 @@ public class MCEFBrowser extends CefBrowserOsr {
      * voulue l'exige. Ne lève jamais (un navigateur en cours de fermeture ignore la demande).
      */
     void pumpExternalFrame(long nowNanos, int fps) {
-        if (!externalFramePacer.tick(nowNanos, fps)) return;
+        if (closed.get()||suspended||!externalFramePacer.tick(nowNanos, Math.min(fps,pageFrameRateCap))) return;
         try {
             sendExternalBeginFrame();
         } catch (RuntimeException e) {
@@ -168,121 +215,85 @@ public class MCEFBrowser extends CefBrowserOsr {
         return dragContext;
     }
 
-    // Popups
-    @Override
-    public void onPopupShow(CefBrowser browser, boolean show) {
-        super.onPopupShow(browser, show);
-        showPopup = show;
-        if (!show) popupDrawn = false;
+    private ViewportScale viewport=new ViewportScale(1,1,1);
+    private Rectangle popupDip;
+    private Rectangle popupRestore;
+    private static final long MAX_PAINT_BYTES=128_000_000L;
+
+    @Override public void onPopupShow(CefBrowser browser,boolean show){
+        super.onPopupShow(browser,show);showPopup=show;
+        if(!show){popupRestore=popupSize;popupDrawn=false;popupGraphics=null;popupSize=null;popupDip=null;invalidate();}
     }
-
-    @Override
-    public void onPopupSize(CefBrowser browser, Rectangle size) {
-        super.onPopupSize(browser, size);
-        popupSize = size;
-        this.popupGraphics = ByteBuffer.allocateDirect(
-                size.width * size.height * 4
-        );
+    @Override public void onPopupSize(CefBrowser browser,Rectangle size){
+        super.onPopupSize(browser,size);
+        if(popupSize!=null){popupRestore=new Rectangle(popupSize);invalidate();}
+        popupDip=new Rectangle(size);popupSize=null;popupDrawn=false;popupGraphics=null;
     }
-
-    // Graphics
-    @Override
-    public void onPaint(CefBrowser browser, boolean popup, Rectangle[] dirtyRects, ByteBuffer buffer, int width, int height) {
-        // nothing to update
-        if (dirtyRects.length == 0)
-            return;
-
-        // Erinium : on ne compte que les vraies peintures de la page (pas les fenêtres de menu déroulant).
-        if (!popup) paintMeter.onPaint(System.nanoTime());
-
-        // Erinium : la cadence choisie par le joueur se pose à la première peinture, une seule fois : le rendu hors écran
-        // existe alors à coup sûr (la création du navigateur natif est asynchrone). Mesuré le 2026-12-12 : posée ici, la
-        // cadence est tenue (60,0 peintures/s à 60). Un appel plus tôt (createImmediately, onAfterCreated) n'a pas été
-        // comparé : on ne prétend pas qu'il échoue.
-        if (!popup && !guiFrameRateApplied) {
-            guiFrameRateApplied = true;
-            applyGuiFrameRate(MCEF.getGuiFrameRate());
+    private static int paintBytes(ByteBuffer buffer,int w,int h){
+        long size=(long)w*h*4;
+        return w>0&&h>0&&size<=MAX_PAINT_BYTES&&size<=buffer.remaining()?(int)size:0;
+    }
+    private void upload(ByteBuffer pixels,int stride,Rectangle destination,Rectangle source){
+        if(destination.isEmpty()||source.isEmpty())return;
+        RenderSystem.pixelStore(GL_UNPACK_ROW_LENGTH,stride);
+        RenderSystem.pixelStore(GL_UNPACK_SKIP_PIXELS,source.x);
+        RenderSystem.pixelStore(GL_UNPACK_SKIP_ROWS,source.y);
+        renderer.onPaint(pixels,destination.x,destination.y,destination.width,destination.height);
+    }
+    private void drawPopup(){
+        if(!showPopup||!popupDrawn||popupGraphics==null||popupSize==null)return;
+        var clipped=popupSize.intersection(new Rectangle(0,0,lastWidth,lastHeight));
+        if(clipped.isEmpty())return;
+        upload(popupGraphics,popupSize.width,clipped,new Rectangle(clipped.x-popupSize.x,clipped.y-popupSize.y,clipped.width,clipped.height));
+    }
+    @Override public void onPaint(CefBrowser browser,boolean popup,Rectangle[] dirtyRects,ByteBuffer buffer,int width,int height){
+        if(closed.get()||suspended||dirtyRects.length==0||paintBytes(buffer,width,height)==0||renderer.getTextureID()==0)return;
+        if(!popup){
+            paintMeter.onPaint(System.nanoTime());
+            if(!guiFrameRateApplied){guiFrameRateApplied=true;applyGuiFrameRate(MCEF.getGuiFrameRate());}
         }
-
-        if (!popup) {
-            if (lastWidth != width || lastHeight != height) {
-                lastWidth = width;
-                lastHeight = height;
-                // upload full texture
-                // this also sets up the texture size and creates the texture
-                renderer.onPaint(buffer, width, height);
-            } else {
-                if (renderer.getTextureID() == 0) return;
-                RenderSystem.bindTexture(renderer.getTextureID());
-                RenderSystem.pixelStore(GL_UNPACK_ROW_LENGTH, width);
-                for (Rectangle dirtyRect : dirtyRects) {
-                    GlStateManager._pixelStore(GL_UNPACK_SKIP_PIXELS, dirtyRect.x);
-                    GlStateManager._pixelStore(GL_UNPACK_SKIP_ROWS, dirtyRect.y);
-                    renderer.onPaint(buffer, dirtyRect.x, dirtyRect.y, dirtyRect.width, dirtyRect.height);
-                }
-                if ((popupDrawn || showPopup) && popupSize != null) {
-                    // interpret where the popup was as a dirty rect
-                    if (!showPopup) {
-                        // if the popup is not visible, just draw the contents of the buffer
-                        GlStateManager._pixelStore(GL_UNPACK_SKIP_PIXELS, popupSize.width);
-                        GlStateManager._pixelStore(GL_UNPACK_SKIP_ROWS, popupSize.height);
-                        renderer.onPaint(buffer, popupSize.x, popupSize.y, popupSize.width, popupSize.height);
-                        popupGraphics = null;
-                        popupSize = null;
-                    } else if (popupDrawn) {
-                        // else, a use copy of the popup graphics, as it needs to remain visible
-                        // and for some reason that I do not for the life of me understand, chromium does not seem to keep this data in memory outside of the paint loop, meaning it has to be copied around, which wastes performance
-                        RenderSystem.pixelStore(GL_UNPACK_ROW_LENGTH, popupSize.width);
-                        GlStateManager._pixelStore(GL_UNPACK_SKIP_PIXELS, 0);
-                        GlStateManager._pixelStore(GL_UNPACK_SKIP_ROWS, 0);
-                        renderer.onPaint(popupGraphics, popupSize.x, popupSize.y, popupSize.width, popupSize.height);
-                    }
-                }
-            }
-        } else {
-            if (renderer.getTextureID() == 0) return;
+        // Keep row/skip state from leaking into native item and HUD texture uploads.
+        int oldRow=glGetInteger(GL_UNPACK_ROW_LENGTH),oldX=glGetInteger(GL_UNPACK_SKIP_PIXELS),oldY=glGetInteger(GL_UNPACK_SKIP_ROWS);
+        try{
             RenderSystem.bindTexture(renderer.getTextureID());
-            int start = buffer.capacity();
-            int end = 0;
-            for (Rectangle dirtyRect : dirtyRects) {
-                RenderSystem.pixelStore(GL_UNPACK_ROW_LENGTH, popupSize.width);
-                GlStateManager._pixelStore(GL_UNPACK_SKIP_PIXELS, dirtyRect.x);
-                GlStateManager._pixelStore(GL_UNPACK_SKIP_ROWS, dirtyRect.y);
-                renderer.onPaint(buffer, popupSize.x + dirtyRect.x, popupSize.y + dirtyRect.y, dirtyRect.width, dirtyRect.height);
-
-                int rectStart = (dirtyRect.x + ((dirtyRect.y) * popupSize.width)) << 2;
-                if (rectStart < start) start = rectStart;
-
-                int rectEnd = ((dirtyRect.x + dirtyRect.width) + ((dirtyRect.y + popupSize.height) * dirtyRect.width)) << 2;
-                if (rectEnd > end) end = rectEnd;
-            }
-            if (start < 0) start = 0;
-            if (end > buffer.capacity()) end = buffer.capacity();
-
-            if (end > start) {
-                // TODO: check if it's more performant to go for row-wise copies or if it's better to just copy the updated region
-                if (this.popupGraphics != null) {
-                    long addrFrom = MemoryUtil.memAddress(buffer);
-                    long addrTo = MemoryUtil.memAddress(popupGraphics);
-                    MemoryUtil.memCopy(
-                            addrFrom + start,
-                            addrTo + start,
-                            (end - start)
-                    );
+            if(!popup){
+                if(lastWidth!=width||lastHeight!=height){lastWidth=width;lastHeight=height;renderer.onPaint(buffer,width,height);popupRestore=null;}
+                else{
+                    var page=new Rectangle(0,0,width,height);
+                    for(Rectangle rect:dirtyRects){var clipped=rect.intersection(page);upload(buffer,width,clipped,clipped);}
+                    if(popupRestore!=null){var clipped=popupRestore.intersection(page);upload(buffer,width,clipped,clipped);popupRestore=null;}
                 }
+                drawPopup();
+            }else if(showPopup&&popupDip!=null){
+                int bytes=paintBytes(buffer,width,height);if(bytes>16_777_216)return;
+                popupSize=viewport.popup(popupDip,width,height);
+                if(popupGraphics==null||popupGraphics.capacity()!=bytes)popupGraphics=ByteBuffer.allocateDirect(bytes);
+                var from=buffer.duplicate();from.limit(from.position()+bytes);popupGraphics.clear();popupGraphics.put(from);popupGraphics.flip();
+                popupDrawn=true;drawPopup();
             }
-
-            popupDrawn = true;
+        }finally{
+            RenderSystem.pixelStore(GL_UNPACK_ROW_LENGTH,oldRow);RenderSystem.pixelStore(GL_UNPACK_SKIP_PIXELS,oldX);RenderSystem.pixelStore(GL_UNPACK_SKIP_ROWS,oldY);
         }
     }
 
-    public void resize(int width, int height) {
-        browser_rect_.setBounds(0, 0, width, height);
-        wasResized(width, height);
+    /** Legacy physical-pixel view at the default factor. */
+    public void resize(int width,int height){resize(width,height,viewport.factor());}
+    /** Opt-in logical scale; false when the loaded native cannot change the screen info. */
+    public boolean resize(int width,int height,double factor){
+        clientThread();
+        var next=new ViewportScale(width,height,factor);var previous=viewport;
+        if(next.equals(previous))return true;
+        viewport=next;browser_rect_.setBounds(0,0,next.viewWidth(),next.viewHeight());
+        if(Double.compare(factor,previous.factor())!=0&&!setOsrDeviceScaleFactor(factor)){
+            viewport=previous;browser_rect_.setBounds(0,0,previous.viewWidth(),previous.viewHeight());return false;
+        }
+        popupRestore=popupSize;popupSize=null;popupDip=null;popupGraphics=null;popupDrawn=false;showPopup=false;
+        wasResized(next.viewWidth(),next.viewHeight());return true;
     }
 
     // Inputs
     public void sendKeyPress(int keyCode, long scanCode, int modifiers) {
+        if(suspended||closed.get())return;
         if (browserControls) {
             if (modifiers == GLFW_MOD_CONTROL) {
                 if (keyCode == GLFW_KEY_R) {
@@ -309,12 +320,19 @@ public class MCEFBrowser extends CefBrowserOsr {
             }
         }
 
+        if(MCEFPlatform.getPlatform().isWindows()&&physicalKey(keyCode)&&
+                sendWindowsPhysicalKey(keyCode,false,modifiers,mappedPhysicalKeys.contains(keyCode))){mappedPhysicalKeys.add(keyCode);return;}
         CefKeyEvent e = new CefKeyEvent(CefKeyEvent.KEY_PRESS, keyCode, (char) keyCode, modifiers);
         e.scancode = scanCode;
         sendKeyEvent(e);
+        // GLFW does not emit a character callback for Enter. Windows OSR needs WM_CHAR for text insertion.
+        if ((keyCode == GLFW_KEY_ENTER || keyCode == GLFW_KEY_KP_ENTER)
+                && (modifiers & (GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER)) == 0
+                && MCEFPlatform.getPlatform().isWindows()) sendKeyTyped((char) 13, modifiers);
     }
 
     public void sendKeyRelease(int keyCode, long scanCode, int modifiers) {
+        if(suspended||closed.get())return;
         if (browserControls) {
             if (modifiers == GLFW_MOD_CONTROL) {
                 if (keyCode == GLFW_KEY_R) return;
@@ -327,12 +345,14 @@ public class MCEFBrowser extends CefBrowserOsr {
             }
         }
 
+        if(mappedPhysicalKeys.remove(keyCode)&&sendWindowsPhysicalKey(keyCode,true,modifiers,false))return;
         CefKeyEvent e = new CefKeyEvent(CefKeyEvent.KEY_RELEASE, keyCode, (char) keyCode, modifiers);
         e.scancode = scanCode;
         sendKeyEvent(e);
     }
 
     public void sendKeyTyped(char c, int modifiers) {
+        if(suspended||closed.get())return;
         if (browserControls) {
             if (modifiers == GLFW_MOD_CONTROL) {
                 if ((int) c == GLFW_KEY_R) return;
@@ -349,16 +369,20 @@ public class MCEFBrowser extends CefBrowserOsr {
         sendKeyEvent(e);
     }
 
-    public void sendMouseMove(int mouseX, int mouseY) {
-        CefMouseEvent e = new CefMouseEvent(CefMouseEvent.MOUSE_MOVED, mouseX, mouseY, 0, 0, dragContext.getVirtualModifiers(btnMask));
+    public void sendMouseMove(int mouseX, int mouseY) {sendMouseMove(mouseX,mouseY,currentMouseModifiers());}
+    public void sendMouseMove(int mouseX,int mouseY,int modifiers) {
+        if(suspended||closed.get())return;mouseX=viewport.x(mouseX);mouseY=viewport.y(mouseY);
+        CefMouseEvent e = new CefMouseEvent(CefMouseEvent.MOUSE_MOVED, mouseX, mouseY, 0, 0, dragContext.getVirtualModifiers(btnMask)|keyboardModifiers(modifiers));
         sendMouseEvent(e);
 
         if (dragContext.isDragging())
-            this.dragTargetDragOver(new Point(mouseX, mouseY), 0, dragContext.getMask());
+            this.dragTargetDragOver(new Point(mouseX, mouseY), keyboardModifiers(modifiers), dragContext.getMask());
     }
 
-    // TODO: it may be necessary to add modifiers here
-    public void sendMousePress(int mouseX, int mouseY, int button) {
+    public void sendMousePress(int mouseX, int mouseY, int button) {sendMousePress(mouseX,mouseY,button,currentMouseModifiers());}
+    public void sendMousePress(int mouseX,int mouseY,int button,int modifiers) {
+        if(suspended||closed.get())return;mouseX=viewport.x(mouseX);mouseY=viewport.y(mouseY);
+        final int count=clicks.press(button,mouseX,mouseY,System.nanoTime());if(count==0)return;
         // for some reason, middle and right are swapped in MC
         if (button == 1) button = 2;
         else if (button == 2) button = 1;
@@ -367,12 +391,14 @@ public class MCEFBrowser extends CefBrowserOsr {
         else if (button == 1) btnMask |= CefMouseEvent.BUTTON2_MASK;
         else if (button == 2) btnMask |= CefMouseEvent.BUTTON3_MASK;
 
-        CefMouseEvent e = new CefMouseEvent(GLFW_PRESS, mouseX, mouseY, 1, button, btnMask);
+        CefMouseEvent e = new CefMouseEvent(GLFW_PRESS, mouseX, mouseY, count, button, btnMask|keyboardModifiers(modifiers));
         sendMouseEvent(e);
     }
 
-    // TODO: it may be necessary to add modifiers here
-    public void sendMouseRelease(int mouseX, int mouseY, int button) {
+    public void sendMouseRelease(int mouseX, int mouseY, int button) {sendMouseRelease(mouseX,mouseY,button,currentMouseModifiers());}
+    public void sendMouseRelease(int mouseX,int mouseY,int button,int modifiers) {
+        if(suspended||closed.get())return;mouseX=viewport.x(mouseX);mouseY=viewport.y(mouseY);
+        final int count=clicks.release(button);if(count==0)return;
         // For some reason, middle and right are swapped in MC
         if (button == 1) button = 2;
         else if (button == 2) button = 1;
@@ -381,19 +407,20 @@ public class MCEFBrowser extends CefBrowserOsr {
         else if (button == 1 && (btnMask & CefMouseEvent.BUTTON2_MASK) != 0) btnMask ^= CefMouseEvent.BUTTON2_MASK;
         else if (button == 2 && (btnMask & CefMouseEvent.BUTTON3_MASK) != 0) btnMask ^= CefMouseEvent.BUTTON3_MASK;
 
-        CefMouseEvent e = new CefMouseEvent(GLFW_RELEASE, mouseX, mouseY, 1, button, btnMask);
+        CefMouseEvent e = new CefMouseEvent(GLFW_RELEASE, mouseX, mouseY, count, button, btnMask|keyboardModifiers(modifiers));
         sendMouseEvent(e);
 
         // drag&drop
         if (dragContext.isDragging()) {
             if (button == 0) {
-                finishDragging(mouseX, mouseY);
+                finishDraggingDip(mouseX,mouseY);
             }
         }
     }
 
     // TODO: smooth scrolling
     public void sendMouseWheel(int mouseX, int mouseY, double amount, int modifiers) {
+        if(suspended||closed.get())return;mouseX=viewport.x(mouseX);mouseY=viewport.y(mouseY);
         if (browserControls) {
             if ((modifiers & GLFW_MOD_CONTROL) != 0) {
                 if (amount > 0) {
@@ -416,7 +443,7 @@ public class MCEFBrowser extends CefBrowserOsr {
             amount = amount * 3;
         }
 
-        CefMouseWheelEvent e = new CefMouseWheelEvent(CefMouseWheelEvent.WHEEL_UNIT_SCROLL, mouseX, mouseY, amount, modifiers);
+        CefMouseWheelEvent e = new CefMouseWheelEvent(CefMouseWheelEvent.WHEEL_UNIT_SCROLL, mouseX, mouseY, amount, btnMask|keyboardModifiers(modifiers));
         sendMouseWheelEvent(e);
     }
 
@@ -441,10 +468,11 @@ public class MCEFBrowser extends CefBrowserOsr {
 
     // Expose drag & drop functions
     public void startDragging(CefDragData dragData, int mask, int x, int y) { // Overload since the JCEF method requires a browser, which then goes unused
-        startDragging(dragData, mask, x, y);
+        startDragging(this,dragData,mask,viewport.x(x),viewport.y(y));
     }
 
-    public void finishDragging(int x, int y) {
+    public void finishDragging(int x,int y){finishDraggingDip(viewport.x(x),viewport.y(y));}
+    private void finishDraggingDip(int x,int y) {
         dragTargetDrop(new Point(x, y), btnMask);
         dragTargetDragLeave();
         dragContext.stopDragging();
@@ -459,6 +487,7 @@ public class MCEFBrowser extends CefBrowserOsr {
 
     // Closing
     public void close() {
+        if(!closed.compareAndSet(false,true))return;
         fr.eriniumgroup.mcef.client.web.WebBridge.browserClosed(this);
         MCEF.unregister(this);
         renderer.cleanup();
@@ -466,6 +495,7 @@ public class MCEFBrowser extends CefBrowserOsr {
         super.close(true);
     }
 
+    void onNativeClosed(){if(closed.compareAndSet(false,true)){MCEF.unregister(this);Minecraft.getInstance().tell(renderer::cleanup);}}
     @Override
     protected void finalize() throws Throwable {
         Minecraft.getInstance().submit(renderer::cleanup);

@@ -43,6 +43,7 @@ import java.util.function.Function;
 public class MCEFClient implements CefLoadHandler,CefContextMenuHandler,CefDisplayHandler {
     public interface Registration extends AutoCloseable{void close();}
     private final CefClient handle;
+    private final java.util.concurrent.ConcurrentHashMap<CefBrowser,CefAudioHandler> audioHandlers=new java.util.concurrent.ConcurrentHashMap<>();
     private final ScopedHandlers<CefBrowser,CefLoadHandler> loadHandlers=new ScopedHandlers<>();
     private final ScopedHandlers<CefBrowser,CefContextMenuHandler> menuHandlers=new ScopedHandlers<>();
     private final ScopedHandlers<CefBrowser,CefDisplayHandler> displayHandlers=new ScopedHandlers<>();
@@ -52,6 +53,22 @@ public class MCEFClient implements CefLoadHandler,CefContextMenuHandler,CefDispl
     public MCEFClient(CefClient cefClient){
         handle=cefClient;
         cefClient.addLoadHandler(this);cefClient.addContextMenuHandler(this);cefClient.addDisplayHandler(this);
+        cefClient.addAudioHandler(new CefAudioHandlerAdapter(){
+            @Override public boolean getAudioParameters(CefBrowser b,org.cef.misc.CefAudioParameters p){
+                var handler=audioHandlers.get(b);try{return handler!=null&&handler.getAudioParameters(b,p);}catch(RuntimeException ex){error(ex);return false;}
+            }
+            @Override public void onAudioStreamStarted(CefBrowser b,org.cef.misc.CefAudioParameters p,int channels){
+                var handler=audioHandlers.get(b);if(handler!=null)try{handler.onAudioStreamStarted(b,p,channels);}catch(RuntimeException ex){error(ex);}
+            }
+            @Override public void onAudioStreamPacket(CefBrowser b,float[] data,int frames,long pts){
+                var handler=audioHandlers.get(b);if(handler!=null)try{handler.onAudioStreamPacket(b,data,frames,pts);}catch(RuntimeException ex){error(ex);}
+            }
+            @Override public void onAudioStreamPacketInterleaved(CefBrowser b,float[] data,int frames,int channels,long pts){
+                var handler=audioHandlers.get(b);if(handler!=null)try{handler.onAudioStreamPacketInterleaved(b,data,frames,channels,pts);}catch(RuntimeException ex){error(ex);}
+            }
+            @Override public void onAudioStreamStopped(CefBrowser b){var h=audioHandlers.get(b);if(h!=null)try{h.onAudioStreamStopped(b);}catch(RuntimeException ex){error(ex);}}
+            @Override public void onAudioStreamError(CefBrowser b,String error){var h=audioHandlers.get(b);if(h!=null)try{h.onAudioStreamError(b,error);}catch(RuntimeException ex){MCEFClient.error(ex);}}
+        });
         cefClient.addLifeSpanHandler(new CefLifeSpanHandlerAdapter(){
             @Override public boolean onBeforePopup(CefBrowser b,CefFrame f,String url,String name){
                 return WebBridge.isManaged(b)||any(lifeHandlers.snapshot(b),h->h.onBeforePopup(b,f,url,name));
@@ -60,7 +77,7 @@ public class MCEFClient implements CefLoadHandler,CefContextMenuHandler,CefDispl
             @Override public void onAfterParentChanged(CefBrowser b){each(lifeHandlers.snapshot(b),h->h.onAfterParentChanged(b));}
             @Override public boolean doClose(CefBrowser b){return any(lifeHandlers.snapshot(b),h->h.doClose(b));}
             @Override public void onBeforeClose(CefBrowser b){
-                WebBridge.browserClosed(b);
+                WebBridge.browserClosed(b);audioHandlers.remove(b);if(b instanceof MCEFBrowser m)m.onNativeClosed();
                 try{each(lifeHandlers.snapshot(b),h->h.onBeforeClose(b));}
                 finally{loadHandlers.clear(b);menuHandlers.clear(b);displayHandlers.clear(b);lifeHandlers.clear(b);requestHandlers.clear(b);}
             }
@@ -103,6 +120,16 @@ public class MCEFClient implements CefLoadHandler,CefContextMenuHandler,CefDispl
     private static <T> boolean any(List<T> handlers,Predicate<T> action){for(T h:handlers)try{if(action.test(h))return true;}catch(RuntimeException ex){error(ex);}return false;}
     private static <T,R> R first(List<T> handlers,Function<T,R> action){for(T h:handlers)try{R result=action.apply(h);if(result!=null)return result;}catch(RuntimeException ex){error(ex);}return null;}
     private static Registration lease(ScopedHandlers.Lease lease){return lease::close;}
+    /** One explicit PCM consumer per managed local browser. Register before navigation.
+     * The audio callbacks are native audio-thread callbacks, not game-thread events.
+     * Close/stop the page before releasing an active audio lease.
+     */
+    public Registration addAudioHandler(MCEFBrowser browser,CefAudioHandler handler){
+        java.util.Objects.requireNonNull(browser);java.util.Objects.requireNonNull(handler);
+        if(!WebBridge.isManaged(browser)||browser.getClient()!=handle||browser.isPageClosed()||audioHandlers.putIfAbsent(browser,handler)!=null)
+            throw new IllegalStateException("Audio handler already present or browser not managed");
+        return ()->audioHandlers.remove(browser,handler);
+    }
     public void addLoadHandler(CefLoadHandler h){loadHandlers.addGlobal(h);}
     public Registration addLoadHandler(CefBrowser b,CefLoadHandler h){return lease(loadHandlers.add(b,h));}
     public void addContextMenuHandler(CefContextMenuHandler h){menuHandlers.addGlobal(h);}

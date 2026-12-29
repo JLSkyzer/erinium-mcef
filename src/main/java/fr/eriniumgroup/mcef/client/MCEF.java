@@ -179,11 +179,12 @@ public final class MCEF {
         }
     }
 
-    static void register(MCEFBrowser browser) {
+    static synchronized void register(MCEFBrowser browser) {
+        if(LIVE_BROWSERS.size()>=128)throw new IllegalStateException("MCEF browser capacity");
         LIVE_BROWSERS.add(browser);
     }
 
-    static void unregister(MCEFBrowser browser) {
+    static synchronized void unregister(MCEFBrowser browser) {
         LIVE_BROWSERS.remove(browser);
     }
 
@@ -233,7 +234,7 @@ public final class MCEF {
         CefStartup.stop();
         fr.eriniumgroup.mcef.client.web.WebBridge.shutdown();
         try{CefUtil.shutdown();}catch(RuntimeException|LinkageError failure){LOGGER.warn("MCEF shutdown incomplete",failure);}
-        finally{client=null;app=null;}
+        finally{LIVE_BROWSERS.clear();client=null;app=null;}
     }
 
     /**

@@ -40,6 +40,17 @@ public class WebScreen extends Screen {
     private Component failure;private long openedAtNs;
     private final java.util.Set<Integer> blockedKeys=new java.util.HashSet<>();
     protected boolean browserShortcutsEnabled(){return false;}
+    /** Opt in only for screens whose owner retains the instance and explicitly disposes it. */
+    protected boolean retainPageOnClose(){return false;}
+    /** Register scoped local handlers before native navigation. */
+    protected void configureOwnedBrowser(MCEFBrowser browser){}
+    protected void onPageSuspended(){}
+    protected void onPageResumed(MCEFBrowser resumed){}
+    /** Permanently close an owned retained page. Call on the Minecraft client thread. */
+    public final void disposePage(){
+        MCEFBrowser old=browser;browser=null;blockedKeys.clear();
+        if(old!=null)WebBridge.close(old);
+    }
 
     /**
      * @param mod l'espace de noms du mod propriétaire de la page
@@ -128,6 +139,7 @@ public class WebScreen extends Screen {
         minecraft.tell(()->{if(browser==expected&&failure==null&&minecraft.screen==this)failPage(reason);});
     }
     private void configureBrowser(MCEFBrowser b){
+        configureOwnedBrowser(b);
         var client=MCEF.getClient();
         client.addLoadHandler(b,new org.cef.handler.CefLoadHandlerAdapter(){
             @Override public void onLoadStart(org.cef.browser.CefBrowser ignored,org.cef.browser.CefFrame frame,org.cef.network.CefRequest.TransitionType transition){
@@ -156,10 +168,14 @@ public class WebScreen extends Screen {
     private void openPage(){
         if(failure!=null)return;
         try{
+            if(browser!=null&&browser.isPageClosed())browser=null;
             if(browser==null){
                 if(!pagesReady())return;
                 browser=WebBridge.openQueries(mod,path,transparent(),this::onWebQuery,listener.allowPersistentQueries(),this::configureBrowser);
                 openedAtNs=System.nanoTime();browser.setFocus(true);
+            }else if(browser.isSuspended()){
+                if(!browser.resume())throw new IllegalStateException("Could not resume retained page");
+                onPageResumed(browser);
             }
             int w=minecraft.getWindow().getWidth(),h=minecraft.getWindow().getHeight();
             if(w>0&&h>0)browser.resize(w,h);
@@ -171,10 +187,8 @@ public class WebScreen extends Screen {
     @Override
     public void removed() {
         blockedKeys.clear();
-        if (browser != null) {
-            WebBridge.close(browser);
-            browser = null;
-        }
+        if(browser!=null&&retainPageOnClose()&&browser.suspend())onPageSuspended();
+        else disposePage();
         listener.onClosed();
     }
 
@@ -225,14 +239,13 @@ public class WebScreen extends Screen {
     }
 
     /** Des unités de l'interface du jeu aux pixels de la page. */
-    private int pixel(double gui) {
-        return (int) Math.round(gui * minecraft.getWindow().getGuiScale());
-    }
+    private int pixelX(double gui){return (int)Math.floor(gui*minecraft.getWindow().getWidth()/Math.max(1,width));}
+    private int pixelY(double gui){return (int)Math.floor(gui*minecraft.getWindow().getHeight()/Math.max(1,height));}
 
     @Override
     public void mouseMoved(double x, double y) {
         if (browser != null) {
-            browser.sendMouseMove(pixel(x), pixel(y));
+            browser.sendMouseMove(pixelX(x), pixelY(y));
         }
     }
 
@@ -240,7 +253,7 @@ public class WebScreen extends Screen {
     public boolean mouseClicked(double x, double y, int button) {
         if (browser != null) {
             browser.setFocus(true);
-            browser.sendMousePress(pixel(x), pixel(y), button);
+            browser.sendMousePress(pixelX(x), pixelY(y), button);
         }
         return true;
     }
@@ -248,7 +261,7 @@ public class WebScreen extends Screen {
     @Override
     public boolean mouseReleased(double x, double y, int button) {
         if (browser != null) {
-            browser.sendMouseRelease(pixel(x), pixel(y), button);
+            browser.sendMouseRelease(pixelX(x), pixelY(y), button);
         }
         return true;
     }
@@ -262,7 +275,7 @@ public class WebScreen extends Screen {
     @Override
     public boolean mouseScrolled(double x, double y, double amount) {
         if (browser != null) {
-            browser.sendMouseWheel(pixel(x), pixel(y), amount, 0);
+            browser.sendMouseWheel(pixelX(x), pixelY(y), amount, MCEFBrowser.currentMouseModifiers());
         }
         return true;
     }

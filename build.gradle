@@ -77,8 +77,16 @@ minecraft {
         // puis s'arrete ; sa fenetre ne prend ni le focus, ni la souris, ni le clavier.
         testClient {
             parent minecraft.runs.client
-            workingDirectory project.file(project.hasProperty('mcefMissingRuntime') ? 'run-testclient-missing' : (project.hasProperty('mcefLayoutProbe') ? (project.hasProperty('mcefLayoutNativeR4') ? 'run-testclient-layout-native-r4' : 'run-testclient-layout') : (project.hasProperty('mcefResourceDiagnostic') ? (project.hasProperty('mcefRangeNativeR4') ? 'run-testclient-range-native-r4' : (project.hasProperty('mcefRangeDiagnosticR3') ? 'run-testclient-range-diagnostic-r3' : (project.hasProperty('mcefRangeDiagnosticR2') ? 'run-testclient-range-diagnostic-r2' : 'run-testclient-resource-diagnostic'))) : 'run-testclient')))
+            workingDirectory project.file(project.hasProperty('mcefHotResourceProbe') ? (project.hasProperty('mcefHotResourceProbeR2') ? 'run-testclient-hot-resource-r2' : 'run-testclient-hot-resource-r1') : project.hasProperty('mcefLifecycleAudioProbe') ? 'run-testclient-life-audio-r1' : project.hasProperty('mcefInputProbeR2') ? 'run-testclient-input-mini-r2' : project.hasProperty('mcefInputProbe') ? 'run-testclient-input-mini-r1' : project.hasProperty('mcefMissingRuntime') ? 'run-testclient-missing' : (project.hasProperty('mcefLayoutProbe') ? (project.hasProperty('mcefLayoutNativeR4') ? 'run-testclient-layout-native-r4' : 'run-testclient-layout') : (project.hasProperty('mcefResourceDiagnostic') ? (project.hasProperty('mcefRangeNativeR4') ? 'run-testclient-range-native-r4' : (project.hasProperty('mcefRangeDiagnosticR3') ? 'run-testclient-range-diagnostic-r3' : (project.hasProperty('mcefRangeDiagnosticR2') ? 'run-testclient-range-diagnostic-r2' : 'run-testclient-resource-diagnostic'))) : 'run-testclient')))
             property 'erinium_mcef.test', 'true'
+            if(project.hasProperty('mcefHotResourceProbe')) {
+                property 'erinium_mcef.testHotResource','true'
+                property 'mcef.dev.resources','true'
+                property 'mcef.devtools.port', project.hasProperty('mcefHotResourceProbeR2') ? '18194' : '18193'
+                property 'mcef.libraries.path',project.file(project.findProperty('mcefNativeRuntime') ?: 'run-testclient-input-mini-r1/runtime').absolutePath
+            }
+            if(project.hasProperty('mcefLifecycleAudioProbe')) { property 'erinium_mcef.testLifecycleAudio','true'; property 'mcef.libraries.path',project.file(project.findProperty('mcefNativeRuntime') ?: 'run-testclient-life-audio-r1/runtime').absolutePath }
+            if(project.hasProperty('mcefInputProbe')) { property 'erinium_mcef.testInput','true'; property 'mcef.libraries.path',project.file(project.findProperty('mcefNativeRuntime') ?: 'run-testclient-input-mini-r1/runtime').absolutePath }
             if(project.hasProperty('mcefLayoutProbe')) property 'erinium_mcef.testLayout','true'
             if(project.hasProperty('mcefResourceDiagnostic')) property 'erinium_mcef.testResourceDiagnostic','true'
             if(project.hasProperty('mcefRangeDiagnosticR3')) property 'erinium_mcef.testRangeR3','true'

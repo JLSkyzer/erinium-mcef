@@ -61,16 +61,17 @@ public final class CefStartup {
             try(var entries=Files.list(nativeDir.toPath())){if(entries.findAny().isEmpty())throw new IOException("Native platform directory empty");}
             return;
         }
+        NativeInstallTransaction.recoverBeforeUse(root.toPath(),platform.getNormalizedName());
         MCEFDownloader downloader=new MCEFDownloader(settings.getDownloadMirror(),pin,platform);
         boolean download;
         try{download=!downloader.downloadJavaCefChecksum();}
         catch(IOException unavailable){
-            if(MCEFDownloader.nativesInstalled(root,platform.getNormalizedName())){
+            if(MCEFDownloader.nativesInstalledForCommit(root,platform.getNormalizedName(),pin)){
                 MCEF.LOGGER.warn("Could not check JCEF checksum; using previously installed runtime.",unavailable);return;
             }
             throw unavailable;
         }
-        download|=!MCEFDownloader.nativesInstalled(root,platform.getNormalizedName());
+        download|=!MCEFDownloader.nativesInstalledForCommit(root,platform.getNormalizedName(),pin);
         if(download){downloader.downloadJavaCefBuild();downloader.extractJavaCefBuild(true);}
     }
 }

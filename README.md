@@ -224,3 +224,15 @@ jars ; un tag qui ne correspond pas à `mod_version` fait échouer le workflow.
 ## Licence
 
 LGPL-2.1-or-later (voir [LICENSE](LICENSE)). java-cef et CEF sont sous licence BSD (voir [LICENSES](LICENSES)).
+
+## Windows native package — SDK integration (29/12/2026)
+
+The Java classes copied from the CEF fork are byte-identical to commit 564679b747414c08a93a2ae420f44d8f36de28d7. The matching Windows x64 runtime was compiled and qualified locally. The Windows x64 archive windows_amd64.tar.gz and its SHA-256 companion were verified locally; the corresponding public native release is built separately from the exact CEF pin. MCEF 1.1.2 supersedes the earlier 1.1.1 without overwriting its release. SHA-256: 8f4d6f01ef82cf74bd7a8d11b19696d6a0a706b98f2fd1fc87d7c7d502541c63.
+
+For an offline Windows installation, after comparing SHA-256, extract the archive to the game's mods/mcef-libraries/ so windows_amd64/jcef.dll and .mcef-cef-commit are under that directory. Copy windows_amd64.tar.gz.sha256 beside the windows_amd64 directory. Do not mix the files with an old runtime. The optional skip-download=true in config/mcef/mcef.properties disables network downloads when the runtime was installed deliberately. Automatic online installation uses the fork's natifs-<commit> archive when available; the downloader marks the exact commit atomically with the extracted runtime, and automatic offline fallback refuses an old/missing ABI marker. Linux/macOS natives have not been qualified in this Windows run. Pages are local only.
+
+Pour installer hors ligne sous Windows x64, vérifier la somme SHA-256, extraire l'archive dans mods/mcef-libraries/ (le dossier windows_amd64 contient jcef.dll et .mcef-cef-commit), puis mettre le .sha256 à côté du dossier. Ne pas mélanger avec les anciennes bibliothèques. skip-download=true dans config/mcef/mcef.properties désactive le téléchargement lorsque l'installation a été effectuée volontairement. En mode automatique, le cache hors ligne doit correspondre au commit embarqué ; sinon un écran de secours est préféré à un chargement incompatible. Les natives Linux/macOS n'ont pas été qualifiées lors de cet essai Windows ; pages locales uniquement.
+
+### Validation MCEF 1.1.2 / 29 December 2026
+
+77 unit tests passed (no failures, errors or skips). Compared with the prior qualified 1.1.1 local JAR, all 229 class entries and 239 of 241 file entries are byte-identical; only MANIFEST.MF and mods.toml changed for the version. The exact 1.1.2 JAR passed real Forge consumer startup with the local Windows x64 native mirror, then with the network mirror stopped. The same seven EriAPI Studio formats, live native previews and model animation were checked in both passes. SHA-256: 5FC538A7460AB90F87846F3B806C04A79F5ED1A324FE6D97C888E448FD16A631. Linux/macOS runtime compatibility is not claimed from this Windows verification.

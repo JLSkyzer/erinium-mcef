@@ -97,7 +97,7 @@ public final class ClientTest {
 
     @SubscribeEvent
     public static void onClientTick(TickEvent.ClientTickEvent event) {
-        if (Boolean.getBoolean("erinium_mcef.testResourceDiagnostic") || Boolean.getBoolean("erinium_mcef.testLayout") || !TestFlag.active() || event.phase != TickEvent.Phase.END || step == Step.DONE) {
+        if (Boolean.getBoolean("erinium_mcef.testHotResource") || Boolean.getBoolean("erinium_mcef.testLifecycleAudio") || Boolean.getBoolean("erinium_mcef.testInput") || Boolean.getBoolean("erinium_mcef.testResourceDiagnostic") || Boolean.getBoolean("erinium_mcef.testLayout") || !TestFlag.active() || event.phase != TickEvent.Phase.END || step == Step.DONE) {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();

@@ -105,6 +105,12 @@ final class CefUtil {
             cefSwitches = all.toArray(new String[0]);
         }
 
+        final int debugPort=DevToolsPortPolicy.port(net.minecraftforge.fml.loading.FMLEnvironment.production,System.getProperty("mcef.devtools.port"));
+        if(debugPort!=0){
+            var debugSwitches=new java.util.ArrayList<>(java.util.Arrays.asList(cefSwitches));
+            debugSwitches.add("--remote-debugging-address=127.0.0.1");
+            cefSwitches=debugSwitches.toArray(new String[0]);
+        }
         // Browser-enforced origins: standard, secure, display-isolated, CORS/fetch enabled, no CSP bypass.
         CefApp.addAppHandler(new org.cef.handler.CefAppHandlerAdapter(cefSwitches) {
             @Override public void onRegisterCustomSchemes(org.cef.callback.CefSchemeRegistrar registrar) {
@@ -125,6 +131,8 @@ final class CefUtil {
 
         CefSettings cefSettings = new CefSettings();
         cefSettings.windowless_rendering_enabled = true;
+        cefSettings.remote_debugging_port=debugPort;
+        if(debugPort!=0)MCEF.getLogger().info("Dev-only requested loopback DevTools port {}",debugPort);
         if (settings.isUsingCache()) cefSettings.cache_path = CACHE_PATH.toAbsolutePath().toString(); // jcef wants an absolute path, so make sure it's absolute
         cefSettings.background_color = cefSettings.new ColorType(0, 255, 255, 255);
         // Set the user agent if there's one defined in MCEFSettings

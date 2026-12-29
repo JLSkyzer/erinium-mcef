@@ -23,6 +23,8 @@ public final class WebBridge {
     private static final Logger LOG=LogManager.getLogger("erinium-mcef");
     private static final int MAX_PAGES=128;
     private static final Map<CefBrowser,Page> PAGES=new ConcurrentHashMap<>();
+    private static final Set<CefBrowser> RELOAD_ON_PACK=ConcurrentHashMap.newKeySet();
+    private static final Set<CefBrowser> RELOAD_ON_RESUME=ConcurrentHashMap.newKeySet();
     private static final ScheduledThreadPoolExecutor TIMER=new ScheduledThreadPoolExecutor(1,r->{Thread t=new Thread(r,"MCEF-query-timeout");t.setDaemon(true);return t;});
     static {TIMER.setRemoveOnCancelPolicy(true);}
     private static CefMessageRouter router;
@@ -63,7 +65,18 @@ public final class WebBridge {
     public static boolean isManaged(CefBrowser browser){return browser!=null&&PAGES.containsKey(browser);}
     public static void close(MCEFBrowser browser){browserClosed(browser);browser.close();}
     /** Immediate close or native lifecycle callback; idempotent and safe on CEF's thread. */
-    public static void browserClosed(CefBrowser browser){Page page=browser==null?null:PAGES.remove(browser);if(page!=null)page.registry().close();}
+    public static void browserClosed(CefBrowser browser){if(browser==null)return;RELOAD_ON_PACK.remove(browser);RELOAD_ON_RESUME.remove(browser);Page page=PAGES.remove(browser);if(page!=null)page.registry().close();}
+    /** Opt-in only: by default resource reloads never discard a page's form/state. */
+    public static void reloadOnResourcePack(CefBrowser browser,boolean enabled){if(browser==null||!PAGES.containsKey(browser))return;if(enabled)RELOAD_ON_PACK.add(browser);else RELOAD_ON_PACK.remove(browser);}
+    public static void reloadNamespace(String namespace){Objects.requireNonNull(namespace);defer(()->PAGES.forEach((browser,page)->{if(page.mod().namespace().equals(namespace)&&page.mod().owns(browser.getURL()))reloadManaged(browser);}));}
+    public static void resourcesReloaded(){defer(()->{for(CefBrowser browser:List.copyOf(RELOAD_ON_PACK)){Page page=PAGES.get(browser);if(page!=null&&page.mod().owns(browser.getURL()))reloadManaged(browser);}});}
+
+    private static void reloadManaged(CefBrowser browser){
+        Page page=PAGES.get(browser);if(page==null||!page.mod().owns(browser.getURL()))return;
+        if(browser instanceof MCEFBrowser b){if(b.isPageClosed())return;if(b.isSuspended()){RELOAD_ON_RESUME.add(browser);return;}}
+        RELOAD_ON_RESUME.remove(browser);browser.reloadIgnoreCache();
+    }
+    public static void browserResumed(CefBrowser browser){if(RELOAD_ON_RESUME.remove(browser))defer(()->reloadManaged(browser));}
     /** Renderer context terminated: pending requests are cancelled, while browser ownership remains. */
     public static void contextClosed(CefBrowser browser){Page page=browser==null?null:PAGES.get(browser);if(page!=null)page.registry().cancelAll();}
     public static void shutdown(){for(CefBrowser browser:List.copyOf(PAGES.keySet()))browserClosed(browser);router=null;}
@@ -73,6 +86,7 @@ public final class WebBridge {
     private static final class Handler extends CefMessageRouterHandlerAdapter {
         @Override public boolean onQuery(CefBrowser browser,CefFrame frame,long queryId,String request,boolean persistent,CefQueryCallback callback){
             Page page=browser==null?null:PAGES.get(browser);if(page==null)return false;
+            if(browser instanceof MCEFBrowser b&&b.isSuspended()){callback.failure(409,"page suspended");return true;}
             if(frame==null||!page.mod().owns(frame.getURL())){callback.failure(403,"page refused");return true;}
             if(request==null||request.length()>QueryRegistry.MAX_REQUEST_CHARS){callback.failure(413,"request exceeds limit");return true;}
             if(persistent&&!page.persistent()){callback.failure(400,"persistent queries not enabled");return true;}
@@ -84,6 +98,7 @@ public final class WebBridge {
             // tell, never execute: closing a browser from inside its native callback can abort the JVM.
             defer(()->{
                 if(PAGES.get(browser)!=page||!query.isActive())return;
+                if(browser instanceof MCEFBrowser b&&b.isSuspended()){query.failure(409,"page suspended");return;}
                 try{
                     if(!page.mod().owns(browser.getURL())){query.failure(403,"page refused");return;}
                     page.listener().accept(query);

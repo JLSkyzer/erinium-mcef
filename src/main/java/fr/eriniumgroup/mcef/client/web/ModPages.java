@@ -41,6 +41,12 @@ public record ModPages(String namespace) {
         return fr.eriniumgroup.mcef.client.ModSchemePaths.owns(namespace,url);
     }
 
+    /** Local development only, explicit opt-in via -Dmcef.dev.resources=true. */
+    public void developmentRoot(java.nio.file.Path directory)throws IOException{fr.eriniumgroup.mcef.client.DevPageResources.register(namespace,directory);}
+    public void clearDevelopmentRoot(){fr.eriniumgroup.mcef.client.DevPageResources.unregister(namespace);}
+    /** Reload the local namespace manually after an edit; execution is deferred to the client thread. */
+    public void reloadOpenPages(){WebBridge.reloadNamespace(namespace);}
+
     /**
      * Les clés de traduction du mod qui commencent par ce préfixe, lues dans son {@code en_us.json} : ajouter une clé
      * suffit, il n'y a pas de liste à tenir.

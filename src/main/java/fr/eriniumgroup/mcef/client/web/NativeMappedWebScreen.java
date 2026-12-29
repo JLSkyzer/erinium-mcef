@@ -29,6 +29,7 @@ public abstract class NativeMappedWebScreen extends WebScreen {
     private void invalidate(){layout=null;}
     @Override protected void init(){super.init();if(layoutWidth!=width||layoutHeight!=height){layout=null;layoutWidth=width;layoutHeight=height;if(browser()!=null&&token!=null)browser().executeJavaScript("window.__mcefNativeLayout&&window.__mcefNativeLayout.refresh()",browser().getURL(),0);}}
     @Override public void removed(){invalidate();nativeButtons.clear();token=null;lastRevision=0;super.removed();}
+    @Override protected void onPageResumed(MCEFBrowser resumed){super.onPageResumed(resumed);onMainPageLoaded(resumed,resumed.getURL());}
     @Override protected final void onWebQuery(WebQuery q){
         if(!q.request().startsWith(PREFIX)){super.onWebQuery(q);return;}
         if(q.persistent()||token==null){q.failure(400,"layout context unavailable");return;}

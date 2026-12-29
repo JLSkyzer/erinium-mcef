@@ -123,16 +123,18 @@ public class MCEFDownloader {
         File tarGzArchive = new File(mcefLibrariesPath, platform.getNormalizedName() + ".tar.gz");
         File jcefBuildHashFileTemp = new File(mcefLibrariesPath, platform.getNormalizedName() + ".tar.gz.sha256.temp");
         File jcefBuildHashFile = new File(mcefLibrariesPath, platform.getNormalizedName() + ".tar.gz.sha256");
-        File attendue = jcefBuildHashFileTemp.exists() ? jcefBuildHashFileTemp : jcefBuildHashFile;
         try {
-            verifyArchive(tarGzArchive, attendue);
-            extractTarGz(tarGzArchive, mcefLibrariesPath);
+            NativeInstallTransaction.install(mcefLibrariesPath.toPath(),platform.getNormalizedName(),jcefBuildHashFile.toPath(),jcefBuildHashFileTemp.toPath(),(staging,pin)->{
+                java.nio.file.Path archive=staging.getParent().resolve("archive.tar.gz");
+                Files.copy(tarGzArchive.toPath(),archive);
+                verifyArchive(archive.toFile(),pin.toFile());
+                extractTarGz(archive.toFile(),staging.toFile());
+                // Pin the ABI with the extracted runtime before the atomic directory swap.
+                Files.writeString(staging.resolve(platform.getNormalizedName()).resolve(".mcef-cef-commit"),javaCefCommitHash,StandardCharsets.UTF_8);
+            });
         } catch (IOException e) {
             tarGzArchive.delete();
             throw e;
-        }
-        if (jcefBuildHashFileTemp.exists()) {
-            Files.move(jcefBuildHashFileTemp.toPath(), jcefBuildHashFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
         }
         if (delete) {
             if (tarGzArchive.exists()) {
@@ -148,8 +150,16 @@ public class MCEFDownloader {
      */
     public static boolean nativesInstalled(File mcefLibrariesPath, String platformName) {
         File somme = new File(mcefLibrariesPath, platformName + ".tar.gz.sha256");
-        String[] contenu = new File(mcefLibrariesPath, platformName).list();
-        return somme.isFile() && contenu != null && contenu.length > 0;
+        boolean complete=NativeInstallTransaction.complete(new File(mcefLibrariesPath, platformName).toPath(),platformName);
+        return somme.isFile() && complete;
+    }
+
+    /** Offline fallback must not load a complete but ABI-incompatible runtime from an older commit. */
+    static boolean nativesInstalledForCommit(File root,String platform,String commit){
+        if(!nativesInstalled(root,platform)||commit==null||commit.isBlank())return false;
+        java.nio.file.Path marker=root.toPath().resolve(platform).resolve(".mcef-cef-commit");
+        try{return Files.isRegularFile(marker,java.nio.file.LinkOption.NOFOLLOW_LINKS)&&Files.readString(marker,StandardCharsets.UTF_8).trim().equals(commit);}
+        catch(IOException e){return false;}
     }
 
     /** Compare le SHA-256 reel de l'archive a la somme publiee (premier mot du fichier, casse indifferente). */
